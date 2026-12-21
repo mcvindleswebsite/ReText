@@ -151,7 +151,7 @@ public struct Engine: Sendable {
         let rMax = L.px(20)
         let statusBottom = Double(L.px(150))
         func radius(_ row: Int) -> Int {
-            let t = (Double(zoneEnd) - Double(row)) / (Double(zoneEnd) - statusBottom)
+            let t = (Double(nav) - Double(row)) / (Double(nav) - statusBottom)   // blur is gone by the nav bottom
             return Int((Double(rMax) * min(1, max(0, t))).rounded())
         }
         let dRows = min(H, zoneEnd + rMax + 1)
@@ -344,13 +344,14 @@ public struct Engine: Sendable {
         let newPBottom = divTop - gapAbove
         let pBottom = p?.bottom ?? m.top
         let delta = newPBottom - pBottom
-        shift(pBottom, by: delta, clear: rng(pBottom + delta, m.top), L)
-
+        // label gray comes from a timestamp, sampled before the shift moves it
         let gray = L.blocks.first { $0.isTimestamp }.map { lb -> RGB in
             var best = L.bg
             for y in lb.top..<lb.bottom { for x in lb.left..<lb.right { let c = image.rgb(x, y); if c.r + c.g + c.b > best.r + best.g + best.b { best = c } } }
             return best
         } ?? Self.dividerGray
+        shift(pBottom, by: delta, clear: rng(pBottom + delta, m.top), L)
+
         let unit = sfFont(100)
         let font = sfFont(CGFloat(26 * L.s / Double(CTFontGetCapHeight(unit)) * 100))
         let line = ctLine("New messages", font, gray)

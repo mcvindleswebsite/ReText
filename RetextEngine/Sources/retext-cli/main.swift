@@ -86,7 +86,9 @@ if let s1 = load("Instagram DM edited.png") {
 
 if let s2 = load("Instagram DM edited 2.png") {
     // Insert a New messages divider above "idk u were in my recommended".
-    _ = run(s2, "insert_new_messages", [{ L in received(L).dropFirst(2).first.map { .newMessages(aboveTop: $0.top) } }])
+    if let out = run(s2, "insert_new_messages", [{ L in received(L).dropFirst(2).first.map { .newMessages(aboveTop: $0.top) } }]) {
+        check(Layout.detect(out).blocks.contains { $0.isNewMessages }, "insert_new_messages: divider detected")
+    }
     _ = run(s2, "delete_whats_up", [{ L in sent(L).first.map { .delete(top: $0.top) } }])
 }
 
