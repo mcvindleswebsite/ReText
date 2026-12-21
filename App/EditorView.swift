@@ -303,26 +303,30 @@ struct EditorView: View {
             Text("LAYERS").font(.caption2.weight(.bold)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 8)
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(m.layout?.blocks ?? []) { b in
-                        Button { m.selected = b } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: icon(b)).frame(width: 22).foregroundStyle(b.kind == .sent ? Theme.accent : .secondary)
-                                if let crop = m.crops[b.top] {
-                                    Image(uiImage: crop).resizable().scaledToFit().frame(height: 24).frame(maxWidth: 170, alignment: .leading)
-                                }
-                                Spacer()
-                                Text(name(b)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 16).padding(.vertical, 7)
-                            .background(m.selected?.top == b.top ? Theme.accent.opacity(0.2) : .clear)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    ForEach(m.layout?.blocks ?? []) { b in layerRow(b) }
                 }
             }
         }
         .frame(height: 190)
         .background(Theme.bg)
+    }
+
+    private func layerRow(_ b: Block) -> some View {
+        let iconColor: Color = b.kind == .sent ? Theme.accent : Color.secondary
+        let rowBG: Color = m.selected?.top == b.top ? Theme.accent.opacity(0.2) : Color.clear
+        return Button { m.selected = b } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon(b)).frame(width: 22).foregroundStyle(iconColor)
+                if let crop = m.crops[b.top] {
+                    Image(uiImage: crop).resizable().scaledToFit().frame(height: 24).frame(maxWidth: 170, alignment: .leading)
+                }
+                Spacer()
+                Text(name(b)).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .background(rowBG)
+        }
+        .buttonStyle(.plain)
     }
 
     private func icon(_ b: Block) -> String {
