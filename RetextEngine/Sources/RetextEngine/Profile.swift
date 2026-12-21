@@ -35,9 +35,12 @@ extension Engine {
         if let a = L.profileAvatar {
             circles.append((CGPoint(x: Double(a.x0 + a.x1) / 2, y: Double(a.y0 + a.y1) / 2), Double(a.w) / 2))
         }
-        // shortcut: a profile photo reaching under the header (e.g. blocked chats) is only redrawn below the fade.
+        // shortcut: a profile photo reaching above the nav bottom (blocked chats) keeps its blurred top; below
+        // the nav the header only fades (no blur), so the new photo is drawn there dimmed by the measured fade.
         for (c, r) in circles {
-            let clipTop = c.y - r < Double(L.headerEnd) && c.y > Double(L.headerEnd) ? Double(L.zoneEnd) : 0
+            let underHeader = c.y - r < Double(L.zoneEnd) && c.y > Double(L.zoneEnd)
+            let clipTop = underHeader ? Double(L.navBottom) : 0
+            let before = image
             // Clear the old photo, edge included, from the pixels just outside it on each row.
             for y in Int(c.y - r - 2)..<Int(c.y + r + 3) where y >= Int(clipTop) && y >= 0 && y < L.height {
                 let dy = Double(y) + 0.5 - c.y
@@ -62,7 +65,28 @@ extension Engine {
                 ctx.draw(photo, in: CGRect(origin: .zero, size: drawRect.size))
                 ctx.restoreGState()
             }
+            if underHeader {
+                for y in L.navBottom..<L.zoneEnd {
+                    let w = L.headerWeight[y]
+                    for x in max(0, Int(c.x - r) - 2)..<min(L.width, Int(c.x + r) + 3) {
+                        // header shows w * content: keep the cleared base, fade in the photo by w
+                        let base = before.rgb(x, y), drawn = image.rgb(x, y)
+                        let cleared = Self.clearedBase(before, x, y, c, r)
+                        image.set(x, y, (cleared ?? base) + (drawn - (cleared ?? base)) * w)
+                    }
+                }
+            }
         }
+    }
+
+    /// The background a cleared avatar row interpolates to (pixels just outside the circle on that row).
+    static func clearedBase(_ img: Bitmap, _ x: Int, _ y: Int, _ c: CGPoint, _ r: Double) -> RGB? {
+        let dy = Double(y) + 0.5 - c.y
+        guard abs(dy) <= r + 1.5 else { return nil }
+        let half = (max(0, (r + 1.5) * (r + 1.5) - dy * dy)).squareRoot()
+        let xl = Int(c.x - half) - 1, xr = Int(c.x + half) + 1
+        guard xl >= 1, xr < img.width - 1, x >= xl, x <= xr else { return nil }
+        return img.rgb(xl - 1, y).mix(img.rgb(xr + 1, y), Double(x - xl + 1) / Double(xr - xl + 2))
     }
 
     mutating func rename(_ name: String, _ L: Layout) {

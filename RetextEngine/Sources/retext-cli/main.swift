@@ -133,6 +133,8 @@ if let s1 = load("Instagram DM edited.png") {
     if let out = run(s1, "profile_photo", [{ _ in .profilePhoto(photo.pngData()!) }]) {
         check(out.rgb(275, 269).maxDiff(RGB(230, 120, 96)) < 40, "profile: nav avatar replaced")
         check(out.rgb(660, 515).maxDiff(RGB(230, 120, 96)) < 40, "profile: big avatar replaced")
+        let top = out.rgb(660, 392)
+        check(top.r > top.g + 40, "profile: big avatar replaced up into the header fade (\(top))")
         check(out.rgb(90, 1157).maxDiff(RGB(230, 120, 96)) < 60, "profile: chat avatar replaced")
     }
     _ = run(s1, "profile_rename", [{ _ in .username("Jordan Lee") }])
