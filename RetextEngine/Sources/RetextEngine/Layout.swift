@@ -85,11 +85,15 @@ public struct Layout: Sendable {
         // Footer: first full-width element with no bubble below it.
         var footerTop = H
         for (i, b) in runs.enumerated() where b.top > headerEnd
-            && Double(b.right - b.left) >= 0.93 * Double(W)
+            && Double(b.right - b.left) >= 0.85 * Double(W)
             && !runs[(i + 1)...].contains(where: { $0.isBubble }) {
             footerTop = b.top; break
         }
-        let blocks = runs.filter { $0.bottom > headerEnd && $0.top < footerTop }
+        // Anything reaching under the header (nav buttons, profile photo) is not a message.
+        let blocks = runs.filter { $0.bottom > headerEnd && $0.top < footerTop }.map { b -> Block in
+            guard b.top < headerEnd else { return b }
+            var o = b; o.kind = .other; o.bubbleBottom = o.bottom; return o
+        }
         return Layout(width: W, height: H, s: s, bg: bg, headerEnd: headerEnd, footerTop: footerTop,
                       blocks: blocks, headerWeight: headerWeight)
     }

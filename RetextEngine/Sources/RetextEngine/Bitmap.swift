@@ -8,15 +8,19 @@ public struct Bitmap: Sendable {
     public let width: Int
     public let height: Int
     public var data: [UInt8]
+    /// The source's own RGB space (e.g. Display P3), so pixel values match the file and nothing gets color-converted.
+    public let colorSpace: CGColorSpace
 
-    public init(width: Int, height: Int, data: [UInt8]? = nil) {
+    public init(width: Int, height: Int, data: [UInt8]? = nil, colorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!) {
         self.width = width
         self.height = height
         self.data = data ?? [UInt8](repeating: 255, count: width * height * 4)
+        self.colorSpace = colorSpace
     }
 
     public init?(cgImage: CGImage) {
-        self.init(width: cgImage.width, height: cgImage.height)
+        let cs = cgImage.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        self.init(width: cgImage.width, height: cgImage.height, colorSpace: cs)
         let rect = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
         let ok = withContext { ctx in
             // undo the top-down flip: CGImage drawing expects the native bottom-up space
@@ -40,10 +44,10 @@ public struct Bitmap: Sendable {
     /// Runs drawing code in a CGContext backed by this buffer. The context is flipped so y=0 is the top row.
     @discardableResult
     public mutating func withContext(_ body: (CGContext) -> Void) -> Bool {
-        let w = width, h = height
+        let w = width, h = height, cs = colorSpace
         return data.withUnsafeMutableBytes { buf -> Bool in
             guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bytesPerRow: w * 4, space: cs,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             ctx.translateBy(x: 0, y: CGFloat(h))
             ctx.scaleBy(x: 1, y: -1)
@@ -55,7 +59,7 @@ public struct Bitmap: Sendable {
     public func cgImage() -> CGImage? {
         guard let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       space: colorSpace,
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }

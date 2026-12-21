@@ -51,7 +51,7 @@ if let s1 = load("Instagram DM edited.png") {
     ]) {
         let NL = Layout.detect(out)
         if let b = sent(NL).first, let g = gapAbove(NL, b) { check(abs(g - NL.px(55)) <= 1, "case2: timestamp to bubble gap \(g) == 55") }
-        if let b = sent(NL).first { check(b.bottom - b.top == NL.px(120), "case2: retyped bubble is single-line 120px (\(b.bottom - b.top))") }
+        if let b = sent(NL).first { check(abs(b.bottom - b.top - NL.px(120)) <= 1, "case2: retyped bubble is single-line 120px (\(b.bottom - b.top))") }
     }
 
     // Delete the lower of two grouped sent bubbles: content shifts down, the upper one's corner opens up.

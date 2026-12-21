@@ -109,7 +109,13 @@ public struct Engine: Sendable {
             ftOffset = Self.align(old, L, ft, fl)
         }
         func contentRow(_ v: Int, into dst: inout Bitmap, at dy: Int) {
-            if v >= nav && v < H { dst.copyRows(from: old, v, count: 1, to: dy); return }
+            if v >= zoneEnd && v < H { dst.copyRows(from: old, v, count: 1, to: dy); return }
+            if v >= nav && v < zoneEnd {
+                // Under the header fade the screen shows w*content over black: divide the fade back out.
+                let w = max(0.3, L.headerWeight[v])
+                for x in 0..<W { dst.set(x, dy, old.rgb(x, v) * (1 / w)) }
+                return
+            }
             if let ft = fillTop, let o = ftOffset, let fl = ftLayout, v + o >= fl.headerEnd, v + o < fl.footerTop {
                 dst.copyRows(from: ft, v + o, count: 1, to: dy); return
             }
@@ -141,7 +147,7 @@ public struct Engine: Sendable {
 
         // Header: out = old + w * blur(C - Cold), blur radius ~20px near the status bar easing to 0 below the nav.
         var Cold = old
-        for dy in rng(0, min(nav, H)) { contentRow(dy, into: &Cold, at: dy) }
+        for dy in rng(0, min(zoneEnd, H)) { contentRow(dy, into: &Cold, at: dy) }
         let rMax = L.px(20)
         let statusBottom = Double(L.px(150))
         func radius(_ row: Int) -> Int {
@@ -305,13 +311,13 @@ public struct Engine: Sendable {
         let bw = Int((textW + 2 * pad).rounded(.up))
         let (nl, nr) = b.kind == .sent ? (b.right - bw, b.right) : (b.left, b.left + bw)
 
+        let grad = Gradient(image, L)   // sampled before the old bubble is cleared
         let newTop = b.bubbleBottom - newH
         let delta = newTop - b.top
         shift(b.top, by: delta, clear: nil, L)
         for y in rng(max(0, newTop), b.bubbleBottom) {
             image.fillRow(y, x0: min(b.left, nl) - 2, x1: max(b.right, nr) + 2, L.bg)
         }
-        let grad = Gradient(image, layout)
         let c = corners(b, L)
         for y in rng(max(0, newTop), b.bubbleBottom) {
             let fill = b.kind == .sent ? grad.at(Double(y)) : b.fill

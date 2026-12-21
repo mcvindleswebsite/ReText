@@ -72,8 +72,25 @@ extension Bitmap {
     }
 }
 
-/// White (or tinted) SF Symbol rendered at a pixel height.
+/// Crops an image to its non-transparent pixels (symbol images carry alignment padding).
+func trimmed(_ img: CGImage) -> CGImage {
+    var bmp = Bitmap(width: img.width, height: img.height, data: [UInt8](repeating: 0, count: img.width * img.height * 4))
+    let r = CGRect(x: 0, y: 0, width: img.width, height: img.height)
+    bmp.withContext { ctx in ctx.translateBy(x: 0, y: r.height); ctx.scaleBy(x: 1, y: -1); ctx.draw(img, in: r) }
+    var x0 = img.width, x1 = -1, y0 = img.height, y1 = -1
+    for y in 0..<img.height { for x in 0..<img.width where bmp.data[(y * img.width + x) * 4 + 3] > 8 {
+        x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+    } }
+    guard x1 >= x0, let c = img.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1)) else { return img }
+    return c
+}
+
+/// White (or tinted) SF Symbol rendered at a pixel height, trimmed to its visible bounds.
 func symbolImage(_ name: String, height: CGFloat, color: RGB) -> CGImage? {
+    rawSymbol(name, height: height, color: color).map(trimmed)
+}
+
+private func rawSymbol(_ name: String, height: CGFloat, color: RGB) -> CGImage? {
     #if canImport(UIKit)
     let cfg = UIImage.SymbolConfiguration(pointSize: height, weight: .semibold)
     let ui = UIColor(cgColor: color.cgColor)
