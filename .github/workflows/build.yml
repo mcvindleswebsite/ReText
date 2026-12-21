@@ -11,7 +11,7 @@ jobs:
   ipa:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Generate project
         run: |
           brew install xcodegen
@@ -29,7 +29,7 @@ jobs:
           mkdir -p Payload
           cp -R build/Retext.xcarchive/Products/Applications/Retext.app Payload/
           zip -qry Retext.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Retext-ipa
           path: Retext.ipa
@@ -43,12 +43,12 @@ jobs:
   engine:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Run engine on samples
         run: |
           cd RetextEngine
           swift run -c release retext-cli ../samples ../out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: engine-output

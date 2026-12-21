@@ -59,7 +59,7 @@ struct Gradient {
     }
 }
 
-public struct Engine {
+public struct Engine: Sendable {
     public private(set) var image: Bitmap
     public let fillTop: Bitmap?
 

@@ -4,7 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// RGBA8 pixel buffer, row-major, premultiplied alpha (screenshots are opaque).
-public struct Bitmap {
+public struct Bitmap: Sendable {
     public let width: Int
     public let height: Int
     public var data: [UInt8]
@@ -94,7 +94,7 @@ public struct Bitmap {
     }
 }
 
-public struct RGB: Equatable {
+public struct RGB: Hashable, Sendable {
     public var r, g, b: Double
     public init(_ r: Double, _ g: Double, _ b: Double) { self.r = r; self.g = g; self.b = b }
     public init(hex: UInt32) { self.init(Double(hex >> 16 & 255), Double(hex >> 8 & 255), Double(hex & 255)) }
