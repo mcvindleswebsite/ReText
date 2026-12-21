@@ -145,7 +145,12 @@ check(vw == [464, 698, 950], "voice widths by duration 464/698/950 (\(vw))")
 var scrolled = c1
 scrolled.bottomGap += 250
 let current = render(scrolled, T1, imgs1, "filltop_input_current").image
+let curClean = Template.removingScrollIndicator(current), ftClean = Template.removingScrollIndicator(s1)
+let LC = Layout.detect(curClean), LF = Layout.detect(ftClean)
+print("   fill top: offset", Importer.align(curClean, LC, ftClean, LF) as Any, "current blocks", LC.blocks.map { "\($0.kind)@\($0.top)" },
+      "zoneEnd", LC.zoneEnd, "earlier blocks", LF.blocks.map { "\($0.kind)@\($0.top)-\($0.bottom)" }, "earlier headerEnd", LF.headerEnd)
 var ftChat = Importer.chat(from: current, fillTop: s1)
+dump(ftChat, "fill top import")
 check(ftChat.pieces.first?.sprite?.image == "filltop", "fill top: intro taken from the earlier screenshot")
 ftChat.pieces.removeAll { $0.content.side == .received }
 let TC = Template(current)

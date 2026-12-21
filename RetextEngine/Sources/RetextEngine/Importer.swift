@@ -231,7 +231,7 @@ public enum Importer {
     }
 
     /// Offset o so row y of `cur` matches row y+o of `ft` (row signatures over 8 bands, then a pixel check).
-    static func align(_ cur: Bitmap, _ cl: Layout, _ ft: Bitmap, _ fl: Layout) -> Int? {
+    public static func align(_ cur: Bitmap, _ cl: Layout, _ ft: Bitmap, _ fl: Layout) -> Int? {
         let bands = 8
         func sigs(_ img: Bitmap) -> [[Double]] {
             let xr = img.width * 98 / 100, bw = xr / bands
