@@ -161,8 +161,9 @@ struct EditorView: View {
             topBar
             canvas
             if let tool, m.selected == nil, [.remove, .retype, .removeLabel, .newMessages, .reaction].contains(tool) {
-                Text(tool.hint).font(.footnote.weight(.medium)).padding(.vertical, 8).frame(maxWidth: .infinity)
-                    .background(Theme.accent.opacity(0.25))
+                Text(tool.hint).font(.footnote).foregroundStyle(Theme.secondary)
+                    .padding(.vertical, 8).frame(maxWidth: .infinity)
+                    .background(Theme.raised)
             }
             contextBar
             if showLayers { layers }
@@ -188,9 +189,9 @@ struct EditorView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 20) {
             Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
-            Badge(size: 26)
+            Badge(size: 24)
             Spacer()
             Button { m.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                 .disabled(m.edits.isEmpty || m.busy).accessibilityLabel("Undo")
@@ -200,9 +201,9 @@ struct EditorView: View {
                 .accessibilityLabel("Layers")
             exportMenu
         }
-        .font(.system(size: 18, weight: .semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 18).padding(.vertical, 12)
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 
     private var exportMenu: some View {
@@ -210,8 +211,9 @@ struct EditorView: View {
             Button { m.saveToPhotos() } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
             if let url = m.exportURL() { ShareLink(item: url) { Label("Share…", systemImage: "square.and.arrow.up") } }
         } label: {
-            Text("Export").font(.subheadline.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 7)
-                .background(Theme.bubble, in: Capsule())
+            Text("Export").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.bg)
+                .padding(.horizontal, 12).frame(height: 32)
+                .background(Theme.text, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
     }
 
@@ -226,12 +228,14 @@ struct EditorView: View {
                         let k = fit
                         let x0 = b.isBubble ? CGFloat(b.left) : 0
                         let x1 = b.isBubble ? CGFloat(b.right) : img.size.width
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(Theme.accent, lineWidth: 2 / scale)
-                            .background(Theme.accent.opacity(0.12))
-                            .frame(width: (x1 - x0) * k + 6, height: CGFloat(b.bottom - b.top) * k + 6)
-                            .offset(x: x0 * k - 3, y: CGFloat(b.top) * k - 3)
-                            .allowsHitTesting(false)
+                        ZStack {
+                            Rectangle().fill(Theme.accent.opacity(0.08))
+                            Rectangle().stroke(Theme.accent.opacity(0.5), lineWidth: 1 / scale)
+                            SelectionBracket(arm: 10 / scale).stroke(Theme.accent, lineWidth: 2 / scale)
+                        }
+                        .frame(width: (x1 - x0) * k + 8, height: CGFloat(b.bottom - b.top) * k + 8)
+                        .offset(x: x0 * k - 4, y: CGFloat(b.top) * k - 4)
+                        .allowsHitTesting(false)
                     }
                 }
                 .frame(width: size.width, height: size.height)
@@ -283,24 +287,27 @@ struct EditorView: View {
                     chip("Save to Photos", "square.and.arrow.down") { m.saveToPhotos() }
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .background(Theme.card)
+        .overlay(alignment: .top) { Theme.line.frame(height: 1) }
         .disabled(m.busy)
     }
 
     private func chip(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Color.white.opacity(0.08), in: Capsule())
+            Label(title, systemImage: icon).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 12).frame(height: 36)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.line))
         }
         .buttonStyle(.plain)
     }
 
     private var layers: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("LAYERS").font(.caption2.weight(.bold)).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 8)
+            Text("Layers").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(spacing: 2) {
                     ForEach(m.layout?.blocks ?? []) { b in layerRow(b) }
@@ -312,27 +319,29 @@ struct EditorView: View {
     }
 
     private func layerRow(_ b: Block) -> some View {
-        let iconColor: Color = b.kind == .sent ? Theme.accent : Color.secondary
-        let rowBG: Color = m.selected?.top == b.top ? Theme.accent.opacity(0.2) : Color.clear
+        let selected = m.selected?.top == b.top
         return Button { m.selected = b } label: {
             HStack(spacing: 12) {
-                Image(systemName: icon(b)).frame(width: 22).foregroundStyle(iconColor)
+                Image(systemName: icon(b)).font(.system(size: 16)).frame(width: 20).foregroundStyle(Theme.muted)
                 if let crop = m.crops[b.top] {
-                    Image(uiImage: crop).resizable().scaledToFit().frame(height: 24).frame(maxWidth: 170, alignment: .leading)
+                    Image(uiImage: crop).resizable().scaledToFit().frame(height: 24).frame(maxWidth: 168, alignment: .leading)
                 }
                 Spacer()
-                Text(name(b)).font(.caption).foregroundStyle(.secondary)
+                Text(name(b)).font(.caption).foregroundStyle(Theme.secondary)
             }
-            .padding(.horizontal, 16).padding(.vertical, 7)
-            .background(rowBG)
+            .padding(.horizontal, 12).frame(height: 40)
+            .background(selected ? Theme.raised : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay { if selected { SelectionBracket(arm: 6).stroke(Theme.accent, lineWidth: 1.5).padding(2) } }
+            .padding(.horizontal, 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
     private func icon(_ b: Block) -> String {
         switch b.kind {
-        case .sent: return "arrow.up.right.circle.fill"
-        case .received: return "arrow.down.left.circle.fill"
+        case .sent: return "arrow.up.right"
+        case .received: return "arrow.down.left"
         case .label: return b.isNewMessages ? "line.3.horizontal.decrease" : "textformat.size"
         case .other: return "square.dashed"
         }
@@ -352,9 +361,9 @@ struct EditorView: View {
             VStack(spacing: 16) {
                 TextField("New message text", text: $retypeText, axis: .vertical)
                     .lineLimit(1...4)
-                    .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 Text("Drawn in SF Pro at the size of the original text. The right edge stays put for your messages.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(Theme.muted)
                 Spacer()
             }
             .padding()
@@ -375,14 +384,14 @@ struct EditorView: View {
     private var reactionSheet: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 16) {
                     ForEach(["❤️", "😂", "😮", "😢", "😡", "👍", "🔥", "🙏", "😍", "💀", "😭", "👀"], id: \.self) { e in
                         Button { react(e) } label: { Text(e).font(.system(size: 34)) }
                     }
                 }
                 HStack {
                     TextField("Any emoji", text: $customEmoji)
-                        .padding(10).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     Button("Use") { react(customEmoji) }.disabled(customEmoji.isEmpty)
                 }
                 if m.selected?.hasReaction == true {

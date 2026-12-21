@@ -10,17 +10,17 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
+                VStack(alignment: .leading, spacing: 32) {
                     hero
                     quickActions
                     recentEdits
                 }
-                .padding(.horizontal, 18).padding(.bottom, 120)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 128)
             }
             .background(Theme.bg)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 10) { Badge(); Text("Retext").font(.title3.weight(.bold)) }
+                    HStack(spacing: 8) { Badge(); Text("Retext").font(.headline).foregroundStyle(Theme.text) }
                 }
             }
             .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -29,58 +29,57 @@ struct HomeView: View {
     }
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Choose a screenshot to begin").font(.title2.weight(.bold))
-            Button { pick(nil) } label: {
-                Label("Browse screenshots", systemImage: "photo.on.rectangle")
-                    .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 13)
-                    .background(Theme.bubble, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .foregroundStyle(.white)
-            }
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Choose a screenshot to begin").font(.title2.weight(.medium)).foregroundStyle(Theme.text)
             if !shots.assets.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         ForEach(shots.assets, id: \.localIdentifier) { asset in
-                            AssetThumb(asset: asset, manager: shots.manager)
-                                .onTapGesture { Task { await openAsset(asset) } }
+                            Button { Task { await openAsset(asset) } } label: { AssetThumb(asset: asset, manager: shots.manager) }
+                                .buttonStyle(.plain)
                         }
                     }
                 }
+                .scrollClipDisabled()
             }
+            Button { pick(nil) } label: { Label("Browse screenshots", systemImage: "photo.on.rectangle") }
+                .buttonStyle(PrimaryButtonStyle())
         }
-        .padding(16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var quickActions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Quick actions").font(.headline)
+            Text("Quick actions").font(.headline).foregroundStyle(Theme.text)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(Tool.allCases) { tool in
                         Button { pick(tool) } label: {
                             VStack(spacing: 8) {
-                                Image(systemName: tool.icon).font(.title3)
+                                Image(systemName: tool.icon).font(.system(size: 18))
+                                    .foregroundStyle(Theme.secondary)
                                     .frame(width: 56, height: 56)
-                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                Text(tool.rawValue).font(.caption).multilineTextAlignment(.center)
-                                    .frame(width: 76).lineLimit(2, reservesSpace: true)
+                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line))
+                                Text(tool.rawValue).font(.caption).foregroundStyle(Theme.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .frame(width: 72).lineLimit(2, reservesSpace: true)
                             }
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
+            .scrollClipDisabled()
         }
     }
 
     private var recentEdits: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Recent edits").font(.headline)
+            Text("Recent edits").font(.headline).foregroundStyle(Theme.text)
             if store.projects.isEmpty {
-                Text("Your edits show up here.").foregroundStyle(.secondary).font(.subheadline)
+                Text("Your edits show up here").foregroundStyle(Theme.muted).font(.subheadline)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 16) {
                 ForEach(store.projects) { p in
                     Button { open = OpenRequest(project: p, tool: nil) } label: { ProjectThumb(project: p) }
                         .buttonStyle(.plain)
@@ -103,7 +102,7 @@ struct HomeView: View {
 struct ProjectThumb: View {
     let project: Project
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Color.clear.aspectRatio(0.46, contentMode: .fit)
                 .overlay {
                     if let ui = UIImage(contentsOfFile: project.thumbURL.path) ?? UIImage(contentsOfFile: project.dir.appendingPathComponent("original.png").path) {
@@ -112,7 +111,13 @@ struct ProjectThumb: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line))
-            Text(project.updated, style: .relative).font(.caption2).foregroundStyle(.secondary)
+                .overlay(alignment: .topLeading) {
+                    if project.editCount > 0 {
+                        SelectionBracket(arm: 6).stroke(Theme.accent, lineWidth: 1.5)
+                            .frame(width: 16, height: 16).padding(8)
+                    }
+                }
+            Text(project.updated, style: .relative).font(.caption).foregroundStyle(Theme.muted).monospacedDigit()
         }
     }
 }
@@ -141,12 +146,12 @@ struct AssetThumb: View {
     let manager: PHCachingImageManager
     @State private var image: UIImage?
     var body: some View {
-        ZStack { if let image { Image(uiImage: image).resizable().scaledToFill() } else { Theme.bg } }
-            .frame(width: 70, height: 140)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line))
+        ZStack { if let image { Image(uiImage: image).resizable().scaledToFill() } else { Theme.card } }
+            .frame(width: 120, height: 260)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line))
             .onAppear {
-                manager.requestImage(for: asset, targetSize: CGSize(width: 210, height: 420), contentMode: .aspectFill, options: nil) { img, _ in
+                manager.requestImage(for: asset, targetSize: CGSize(width: 360, height: 780), contentMode: .aspectFill, options: nil) { img, _ in
                     if let img { image = img }
                 }
             }
@@ -161,11 +166,11 @@ struct FilesView: View {
             List {
                 ForEach(store.projects) { p in
                     Button { open = OpenRequest(project: p, tool: nil) } label: {
-                        HStack(spacing: 14) {
-                            ProjectThumb(project: p).frame(width: 54)
+                        HStack(spacing: 12) {
+                            ProjectThumb(project: p).frame(width: 56)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(p.updated, format: .dateTime.month().day().hour().minute()).font(.subheadline.weight(.semibold))
-                                Text("\(p.editCount) edit\(p.editCount == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
+                                Text(p.updated, format: .dateTime.month().day().hour().minute()).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                                Text("\(p.editCount) edit\(p.editCount == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.muted).monospacedDigit()
                             }
                         }
                     }
@@ -176,7 +181,7 @@ struct FilesView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .navigationTitle("Files")
-            .overlay { if store.projects.isEmpty { ContentUnavailableView("No edits yet", systemImage: "folder", description: Text("Tap + to open a screenshot.")) } }
+            .overlay { if store.projects.isEmpty { ContentUnavailableView("No edits yet", systemImage: "folder", description: Text("Tap + to open a screenshot")) } }
         }
     }
 }

@@ -15,22 +15,58 @@ struct RetextApp: App {
     }
 }
 
+/// Surfaces use the DM screen's own near-black; violet appears only where Retext is acting on something.
 enum Theme {
-    static let bg = Color(red: 0.055, green: 0.059, blue: 0.071)
-    static let card = Color(red: 0.102, green: 0.110, blue: 0.125)
+    static let bg = Color(hex: 0x0C1014)
+    static let card = Color(hex: 0x13181D)
+    static let raised = Color(hex: 0x1B2127)
     static let line = Color.white.opacity(0.08)
-    static let accent = Color(red: 0.443, green: 0.235, blue: 0.933)
-    static let bubble = LinearGradient(colors: [Color(red: 0.537, green: 0.231, blue: 0.882),
-                                                Color(red: 0.365, green: 0.286, blue: 0.941)],
+    static let text = Color(hex: 0xEEF0F5)
+    static let secondary = Color(hex: 0xA3A9B8)
+    static let muted = Color(hex: 0x7A8296)
+    static let accent = Color(hex: 0x713CEE)   // sent-bubble violet, for selection only
+    static let bubble = LinearGradient(colors: [Color(hex: 0x893BE1), Color(hex: 0x5D49F0)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
+}
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
+    }
+}
+
+/// Primary action: off-white with dark text.
+struct PrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.bg)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Theme.text.opacity(configuration.isPressed ? 0.85 : 1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// The selection bracket: the one mark used wherever a block is picked.
+struct SelectionBracket: Shape {
+    var arm: CGFloat = 10
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        for (c, dx, dy) in [(CGPoint(x: r.minX, y: r.minY), 1.0, 1.0), (CGPoint(x: r.maxX, y: r.minY), -1.0, 1.0),
+                            (CGPoint(x: r.maxX, y: r.maxY), -1.0, -1.0), (CGPoint(x: r.minX, y: r.maxY), 1.0, -1.0)] {
+            p.move(to: CGPoint(x: c.x + arm * dx, y: c.y)); p.addLine(to: c); p.addLine(to: CGPoint(x: c.x, y: c.y + arm * dy))
+        }
+        return p
+    }
 }
 
 /// The "Rt" badge in the sent-bubble gradient.
 struct Badge: View {
-    var size: CGFloat = 30
+    var size: CGFloat = 28
     var body: some View {
         Text("Rt")
-            .font(.system(size: size * 0.46, weight: .heavy, design: .rounded))
+            .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Theme.bubble, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
@@ -90,13 +126,13 @@ struct RootView: View {
                     .tabItem { Label("Files", systemImage: "folder.fill") }.tag(1)
             }
             Button { pendingTool = nil; showPicker = true } label: {
-                Image(systemName: "plus").font(.title2.weight(.bold)).foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(Theme.bubble, in: Circle())
+                Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.bg)
+                    .frame(width: 56, height: 56)
+                    .background(Theme.text, in: Circle())
                     .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
             }
             .accessibilityLabel("New edit")
-            .padding(.trailing, 20).padding(.bottom, 64)
+            .padding(.trailing, 16).padding(.bottom, 64)
         }
         .photosPicker(isPresented: $showPicker, selection: $pickerItem, matching: .screenshots)
         .onChange(of: pickerItem) { _, item in
