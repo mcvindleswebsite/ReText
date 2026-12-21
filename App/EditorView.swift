@@ -30,7 +30,7 @@ final class EditorModel: ObservableObject {
 
     var statusBar: StatusBar {
         for case .statusBar(let sb) in edits.reversed() { return sb }
-        return StatusBar()
+        return engine.map { StatusBar.detect($0.image) } ?? StatusBar()
     }
     var hasFillTop: Bool { fillTop != nil }
 
@@ -41,12 +41,15 @@ final class EditorModel: ObservableObject {
         guard let cg = e.image.cgImage() else { return }
         image = UIImage(cgImage: cg)
         var c: [Int: UIImage] = [:]
-        for b in L.blocks {
-            let x0 = b.isBubble ? b.left : 0, x1 = b.isBubble ? b.right : L.width
-            if let crop = cg.cropping(to: CGRect(x: x0, y: b.top, width: x1 - x0, height: b.bottom - b.top)) { c[b.top] = UIImage(cgImage: crop) }
+        for b in [L.header] + L.blocks {
+            let pad = b.kind == .label ? L.px(8) : 0
+            let x0 = b.kind == .header || b.kind == .profile ? 0 : max(0, b.left - pad)
+            let x1 = b.kind == .header || b.kind == .profile ? L.width : min(L.width, b.right + pad)
+            let rect = CGRect(x: x0, y: max(0, b.top - pad), width: x1 - x0, height: min(L.height, b.bottom + pad) - max(0, b.top - pad))
+            if let crop = cg.cropping(to: rect) { c[b.top] = UIImage(cgImage: crop) }
         }
         crops = c
-        if let s = selected { selected = L.blocks.first { $0.top == s.top } }
+        if let s = selected { selected = ([L.header] + L.blocks).first { $0.top == s.top && $0.kind == s.kind } }
     }
 
     private func run(_ work: @escaping @Sendable () throws -> Engine, then: @escaping (Engine) -> Void) {
@@ -109,7 +112,19 @@ final class EditorModel: ObservableObject {
     }
 
     func select(at y: Int) {
-        selected = layout?.block(at: y)
+        guard let L = layout else { return }
+        selected = y < L.headerEnd ? L.header : L.block(at: y)
+    }
+
+    func setProfilePhoto(_ data: Data) {
+        // downscale: the largest avatar is under 300px across
+        guard let ui = UIImage(data: data) else { message = "Couldn't read that photo."; return }
+        let side: CGFloat = 512
+        let k = side / min(ui.size.width, ui.size.height)
+        let size = CGSize(width: ui.size.width * k, height: ui.size.height * k)
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        let png = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }.pngData()
+        if let png { apply(.profilePhoto(png)) }
     }
 
     func saveToPhotos() {
@@ -146,6 +161,10 @@ struct EditorView: View {
     @State private var showStatus = false
     @State private var showFillPicker = false
     @State private var fillItem: PhotosPickerItem?
+    @State private var showPhotoPicker = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showRename = false
+    @State private var renameText = ""
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -175,6 +194,12 @@ struct EditorView: View {
         .sheet(isPresented: $showReaction) { reactionSheet.presentationDetents([.height(330)]) }
         .sheet(isPresented: $showStatus) { StatusBarSheet(initial: m.statusBar) { m.setStatusBar($0) }.presentationDetents([.medium, .large]) }
         .photosPicker(isPresented: $showFillPicker, selection: $fillItem, matching: .screenshots)
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            Task { if let d = try? await item.loadTransferable(type: Data.self) { m.setProfilePhoto(d) }; photoItem = nil }
+        }
+        .sheet(isPresented: $showRename) { renameSheet.presentationDetents([.height(220)]) }
         .onChange(of: fillItem) { _, item in
             guard let item else { return }
             Task { if let d = try? await item.loadTransferable(type: Data.self) { m.setFillTop(d) }; fillItem = nil }
@@ -273,7 +298,11 @@ struct EditorView: View {
     @ViewBuilder private var contextBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if let b = m.selected {
+                if let b = m.selected, b.kind == .header || b.kind == .profile {
+                    chip("Change photo", "person.crop.circle") { showPhotoPicker = true }
+                    chip("Rename", "character.cursor.ibeam") { renameText = ""; showRename = true }
+                    chip("Deselect", "xmark.circle") { m.selected = nil }
+                } else if let b = m.selected {
                     chip(b.kind == .label ? "Remove label" : "Delete", "trash") { m.apply(.delete(top: b.top)) }
                     if b.isBubble {
                         chip("Retype", "character.cursor.ibeam") { retypeText = ""; showRetype = true }
@@ -310,7 +339,9 @@ struct EditorView: View {
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    ForEach(m.layout?.blocks ?? []) { b in layerRow(b) }
+                    if let L = m.layout {
+                        ForEach([L.header] + L.blocks, id: \.top) { b in layerRow(b) }
+                    }
                 }
             }
         }
@@ -319,7 +350,7 @@ struct EditorView: View {
     }
 
     private func layerRow(_ b: Block) -> some View {
-        let selected = m.selected?.top == b.top
+        let selected = m.selected?.top == b.top && m.selected?.kind == b.kind
         return Button { m.selected = b } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon(b)).font(.system(size: 16)).frame(width: 20).foregroundStyle(Theme.muted)
@@ -343,6 +374,8 @@ struct EditorView: View {
         case .sent: return "arrow.up.right"
         case .received: return "arrow.down.left"
         case .label: return b.isNewMessages ? "line.3.horizontal.decrease" : "textformat.size"
+        case .profile: return "person.crop.circle"
+        case .header: return "lock"
         case .other: return "square.dashed"
         }
     }
@@ -352,7 +385,31 @@ struct EditorView: View {
         case .sent: return "Sent"
         case .received: return b.hasReaction ? "Received · reacted" : "Received"
         case .label: return b.isNewMessages ? "New messages" : b.isTimestamp ? "Timestamp" : "Label"
+        case .profile: return "Profile"
+        case .header: return "Header · locked"
         case .other: return "Other"
+        }
+    }
+
+    private var renameSheet: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                TextField("Username", text: $renameText)
+                    .textInputAutocapitalization(.never)
+                    .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Text("Changes the name in the top bar and under the profile photo.")
+                    .font(.caption).foregroundStyle(Theme.muted)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Rename").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showRename = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Apply") { m.apply(.username(renameText)); showRename = false }
+                        .disabled(renameText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
         }
     }
 
@@ -423,7 +480,7 @@ struct StatusBarSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Time") { TextField("9:41", text: $sb.time).keyboardType(.numbersAndPunctuation) }
+                Section("Time") { TextField("Keep current time", text: $sb.time).keyboardType(.numbersAndPunctuation) }
                 Section("Battery") {
                     HStack {
                         Slider(value: Binding(get: { Double(sb.battery) }, set: { sb.battery = Int($0) }), in: 1...100, step: 1)

@@ -2,6 +2,7 @@ import Foundation
 import RetextEngine
 
 // Runs the engine on samples/ and writes before/after PNGs. Exits non-zero if a check fails.
+setvbuf(stdout, nil, _IONBF, 0)   // keep output if a check traps
 let args = CommandLine.arguments
 let inDir = URL(fileURLWithPath: args.count > 1 ? args[1] : "samples")
 let outDir = URL(fileURLWithPath: args.count > 2 ? args[2] : "out")

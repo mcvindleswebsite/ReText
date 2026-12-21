@@ -99,7 +99,9 @@ public struct Engine: Sendable {
     /// Scrolls the chat content by `delta` rows under the fixed header and footer (test helper).
     public mutating func scroll(by delta: Int) {
         let L = layout
-        shift(L.footerTop, by: delta, clear: delta < 0 ? rng(L.footerTop + delta, L.footerTop) : nil, L)
+        // content never moves over the footer: scrolling down drops what would pass it
+        if delta < 0 { shift(L.footerTop, by: delta, clear: rng(L.footerTop + delta, L.footerTop), L) }
+        else { shift(L.footerTop - delta, by: delta, clear: nil, L) }
     }
 
     public var layout: Layout { Layout.detect(image) }
