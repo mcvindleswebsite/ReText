@@ -17,8 +17,11 @@ public struct Bitmap {
 
     public init?(cgImage: CGImage) {
         self.init(width: cgImage.width, height: cgImage.height)
+        let rect = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
         let ok = withContext { ctx in
-            ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            // undo the top-down flip: CGImage drawing expects the native bottom-up space
+            ctx.translateBy(x: 0, y: rect.height); ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(cgImage, in: rect)
         }
         if !ok { return nil }
     }
