@@ -98,7 +98,7 @@ public struct Bitmap: Sendable {
     }
 }
 
-public struct RGB: Hashable, Sendable {
+public struct RGB: Hashable, Sendable, Codable {
     public var r, g, b: Double
     public init(_ r: Double, _ g: Double, _ b: Double) { self.r = r; self.g = g; self.b = b }
     public init(hex: UInt32) { self.init(Double(hex >> 16 & 255), Double(hex >> 8 & 255), Double(hex & 255)) }

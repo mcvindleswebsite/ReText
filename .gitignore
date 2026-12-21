@@ -4,3 +4,8 @@ out/
 .build/
 .swiftpm/
 App/Assets.xcassets/AppIcon.appiconset/icon.png
+# real chats with usernames/photos: kept local until approved for the public repo
+samples/screenshots for reference/
+samples/Retext photo sizing_2/
+samples/reactions and timestamps.png
+samples/gradient.png

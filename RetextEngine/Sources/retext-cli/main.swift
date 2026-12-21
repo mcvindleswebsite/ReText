@@ -1,8 +1,8 @@
 import Foundation
 import RetextEngine
 
-// Runs the engine on samples/ and writes before/after PNGs. Exits non-zero if a check fails.
-setvbuf(stdout, nil, _IONBF, 0)   // keep output if a check traps
+// Runs the piece engine on samples/ and writes PNGs. Exits non-zero if a check fails.
+setvbuf(stdout, nil, _IONBF, 0)
 let args = CommandLine.arguments
 let inDir = URL(fileURLWithPath: args.count > 1 ? args[1] : "samples")
 let outDir = URL(fileURLWithPath: args.count > 2 ? args[2] : "out")
@@ -10,181 +10,173 @@ try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories:
 var failures = 0
 
 func load(_ name: String) -> Bitmap? { Bitmap(url: inDir.appendingPathComponent(name)) }
-func save(_ b: Bitmap, _ name: String) { try? b.pngData()!.write(to: outDir.appendingPathComponent(name)) }
+func save(_ b: Bitmap, _ name: String) { try? b.pngData()!.write(to: outDir.appendingPathComponent(name + ".png")) }
 func check(_ ok: Bool, _ msg: String) { print(ok ? "PASS" : "FAIL", msg); if !ok { failures += 1 } }
-func dump(_ L: Layout, _ title: String) {
-    print("== \(title): bg=\(L.bg) headerEnd=\(L.headerEnd) footerTop=\(L.footerTop)")
-    for b in L.blocks {
-        print("  \(b.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0)) y \(b.top)-\(b.bottom) x \(b.left)-\(b.right)"
-              + (b.isTimestamp ? " timestamp" : "") + (b.isNewMessages ? " new-messages" : "") + (b.hasReaction ? " reaction" : ""))
-    }
-}
-/// Runs edits chosen against the evolving layout; writes the result.
-func run(_ img: Bitmap, _ name: String, _ steps: [(Layout) -> Edit?]) -> Bitmap? {
-    var e = Engine(image: img)
-    for step in steps {
-        guard let edit = step(e.layout) else { check(false, "\(name): target block not found"); return nil }
-        do { try e.apply(edit) } catch { check(false, "\(name): \(error)"); return nil }
-    }
-    save(e.image, "\(name).png")
-    check(e.image.width == img.width && e.image.height == img.height, "\(name): same resolution")
-    return e.image
-}
-func sent(_ L: Layout) -> [Block] { L.blocks.filter { $0.kind == .sent } }
-func received(_ L: Layout) -> [Block] { L.blocks.filter { $0.kind == .received } }
-func gapAbove(_ L: Layout, _ b: Block) -> Int? {
-    guard let i = L.index(of: b.top), i > 0 else { return nil }
-    return b.top - L.blocks[i - 1].bottom
-}
-
-let files = try FileManager.default.contentsOfDirectory(atPath: inDir.path).filter { $0.hasSuffix(".png") }.sorted()
-for f in files { if let b = load(f) { dump(Layout.detect(b), f) } }
-
-if let s1 = load("Instagram DM edited.png") {
-    let L = Layout.detect(s1)
-    check(sent(L).count == 3 && received(L).count == 4, "sample 1: 3 sent + 4 received bubbles")
-    check(L.blocks.contains { $0.isNewMessages }, "sample 1: New messages divider found")
-
-    // Test case 2's edits on the shot that still has "Edited": delete it, retype "hi whats up?" as "whats up".
-    if let out = run(s1, "case2_delete-edited_retype", [
-        { L in L.blocks.first { $0.kind == .label && !$0.isTimestamp && !$0.isNewMessages }.map { .delete(top: $0.top) } },
-        { L in sent(L).first.map { .retype(top: $0.top, text: "whats up") } },
-    ]) {
-        let NL = Layout.detect(out)
-        if let b = sent(NL).first, let g = gapAbove(NL, b) { check(abs(g - NL.px(55)) <= 1, "case2: timestamp to bubble gap \(g) == 55") }
-        if let b = sent(NL).first { check(abs(b.bottom - b.top - NL.px(120)) <= 1, "case2: retyped bubble is single-line 120px (\(b.bottom - b.top))") }
-    }
-
-    // Delete the lower of two grouped sent bubbles: content shifts down, the upper one's corner opens up.
-    if let out = run(s1, "delete_grouped_sent", [{ L in sent(L).last.map { .delete(top: $0.top) } }]) {
-        check(sent(Layout.detect(out)).count == 2, "delete_grouped_sent: one sent bubble gone")
-    }
-    // Delete a received message between two timestamps.
-    _ = run(s1, "delete_received", [{ L in received(L).dropFirst().first.map { .delete(top: $0.top) } }])
-    // Remove the New messages divider: sent and received stay on their own sides.
-    _ = run(s1, "remove_new_messages", [{ L in L.blocks.first { $0.isNewMessages }.map { .delete(top: $0.top) } }])
-    // Reaction add, change, remove on the last received message.
-    _ = run(s1, "reaction_add", [{ L in received(L).last.map { .reaction(top: $0.top, emoji: "❤️") } }])
-    _ = run(s1, "reaction_change", [
-        { L in received(L).last.map { .reaction(top: $0.top, emoji: "❤️") } },
-        { L in received(L).last.map { .reaction(top: $0.top, emoji: "😂") } },
-    ])
-    if let out = run(s1, "reaction_remove", [
-        { L in received(L).last.map { .reaction(top: $0.top, emoji: "❤️") } },
-        { L in received(L).last.map { .reaction(top: $0.top, emoji: nil) } },
-    ]) {
-        let NL = Layout.detect(out)
-        check(received(NL).last.map { !$0.hasReaction } ?? false, "reaction_remove: pill gone")
-        check(received(NL).last?.top == received(L).last?.top, "reaction_remove: layout back in place")
-    }
-}
-
-// MARK: - Bug-report regressions
-
-/// Mean per-pixel difference over a rect.
-func meanDiff(_ a: Bitmap, _ b: Bitmap, x0: Int, y0: Int, x1: Int, y1: Int) -> Double {
+func meanDiff(_ a: Bitmap, _ b: Bitmap, x0: Int = 0, y0: Int, x1: Int = 1290, y1: Int) -> Double {
     var d = 0.0, n = 0.0
     for y in y0..<y1 { for x in stride(from: x0, to: x1, by: 2) { d += a.rgb(x, y).maxDiff(b.rgb(x, y)); n += 1 } }
     return n > 0 ? d / n : 0
 }
-/// Rows [y0, y1) holding dark ink inside the battery body, and the median dark run length.
-func digitMetrics(_ img: Bitmap) -> (height: Int, stroke: Int) {
-    var rows: [Int] = [], runs: [Int] = []
-    for y in 78..<116 {
-        var run = 0, any = false
-        for x in 1112...1182 {
-            let c = img.rgb(x, y)
-            if max(c.r, c.g, c.b) < 90 { run += 1; any = true } else if run > 0 { if y > 88 && y < 104 { runs.append(run) }; run = 0 }
-        }
-        if any { rows.append(y) }
-    }
-    runs.sort()
-    return ((rows.last ?? 0) - (rows.first ?? 0) + 1, runs.isEmpty ? 0 : runs[runs.count / 2])
+func render(_ c: Chat, _ t: Template, _ imgs: [String: Bitmap], _ name: String) -> Rendered {
+    let r = Renderer.render(c, template: t, images: imgs)
+    save(r.image, name)
+    return r
+}
+func dump(_ c: Chat, _ title: String) {
+    print("== \(title): \(c.pieces.count) pieces, timestamps \(c.timestampSprites.keys.sorted())")
+    for p in c.pieces { print("   \(p.content) time=\(p.time.map { "\($0)" } ?? "-") reaction=\(p.reaction ?? "-") edited=\(p.edited)") }
 }
 
-if let s1 = load("Instagram DM edited.png") {
-    let L = Layout.detect(s1)
-    // 7. Layers: one Profile layer, labels only where there is real label text.
-    check(L.blocks.first?.kind == .profile, "layers: profile photo + name + View profile are one Profile layer")
-    check(L.blocks.filter { $0.kind == .label }.count == 6, "layers: exactly 4 timestamps + Edited + New messages (\(L.blocks.filter { $0.kind == .label }.count))")
-    check(L.blocks.allSatisfy { $0.top >= L.headerEnd }, "layers: nothing detected inside the header")
+guard let s1 = load("Instagram DM edited.png"), let s2 = load("Instagram DM edited 2.png") else { fatalError("samples missing") }
+let T1 = Template(s1)
+let c1 = Importer.chat(from: s1)
+dump(c1, "sample 1")
+let imgs1: [String: Bitmap] = ["original": s1]
 
-    // 1-3. Status bar: detection, then a battery-only change keeps everything else.
-    let was = StatusBar.detect(s1)
-    check(was.signal == 4 && was.wifi && was.silent && (85...89).contains(was.battery), "status: detected 4 bars, Wi-Fi, silent, battery \(was.battery)")
-    var sb = was
+// 1. Round trip: rendering an untouched import gives the screenshot back.
+let r0 = render(c1, T1, imgs1, "roundtrip_sample1")
+let rtBody = meanDiff(r0.image, s1, y0: T1.L.zoneEnd, y1: T1.L.footerTop), rtHead = meanDiff(r0.image, s1, y0: 0, y1: T1.L.zoneEnd)
+check(rtBody < 0.5, "round trip: chat area matches (\(rtBody))")
+check(rtHead < 3, "round trip: header matches (\(rtHead))")
+let tsCount = r0.placed.filter { $0.piece == nil }.count
+check(tsCount == 4, "round trip: 4 timestamps computed from message times (\(tsCount))")
+
+let sentIdx = c1.pieces.indices.filter { c1.pieces[$0].content.side == .sent }
+let recvIdx = c1.pieces.indices.filter { c1.pieces[$0].content.side == .received }
+check(sentIdx.count == 3 && recvIdx.count == 4, "import: 3 sent, 4 received")
+
+if sentIdx.count == 3 && recvIdx.count == 4 {
+    // 2. Delete "hi whats up?" (with its Edited label): its timestamp goes away with it.
+    var c = c1
+    c.pieces.remove(at: sentIdx[0])
+    let rDel = render(c, T1, imgs1, "delete_hi_whats_up")
+    check(rDel.placed.filter { $0.piece == nil }.count == 3, "delete: its timestamp disappears")
+
+    // 3. Timestamps follow times: a reply within the hour has none; push it out and it comes back.
+    c = c1
+    if let t = c.pieces[sentIdx[0]].time { c.pieces[recvIdx[1]].time = t.addingTimeInterval(30 * 60) }
+    let rWithin = render(c, T1, imgs1, "timestamp_within_hour")
+    check(rWithin.placed.filter { $0.piece == nil }.count == 3, "timestamps: reply within the hour has none")
+    if let t = c.pieces[sentIdx[0]].time {
+        c.pieces[recvIdx[1]].time = t.addingTimeInterval(2 * 3600)
+        let rOut = render(c, T1, imgs1, "timestamp_outside_hour")
+        let want = Renderer.timestampText(t.addingTimeInterval(2 * 3600), now: c.now)
+        check(rOut.placed.contains { $0.piece == nil && $0.title.contains(want) }, "timestamps: reply 2h later gets \"\(want)\"")
+    }
+
+    // 4. Retype "hi whats up?" -> "whats up", drop Edited.
+    c = c1
+    c.pieces[sentIdx[0]].content = .text(.sent, "whats up")
+    c.pieces[sentIdx[0]].sprite = nil
+    c.pieces[sentIdx[0]].edited = false
+    c.pieces[sentIdx[0]].editedSprite = nil
+    let rRe = render(c, T1, imgs1, "retype_whats_up")
+    if let b = rRe.placed.first(where: { $0.piece == c.pieces[sentIdx[0]].id }) { check(abs(b.box.h - 120) <= 1, "retype: single-line bubble 120px (\(b.box.h))") }
+
+    // 5. Gradient: delete the bubble under "sorry…" so it moves down; its fill must match the strip there.
+    c = c1
+    c.pieces.remove(at: sentIdx[2])
+    let rMove = render(c, T1, imgs1, "delete_grouped_sent")
+    if let b = rMove.placed.first(where: { $0.piece == c1.pieces[sentIdx[1]].id }) {
+        let y = (b.box.y0 + b.box.y1) / 2, got = rMove.image.rgb(b.box.x0 + 24, y)
+        let want = Strip(height: 2868).color(Double(y))
+        check(got.maxDiff(want) < 6, "gradient: moved bubble shows the strip at its new row (\(got) vs \(want))")
+    }
+
+    // 6. Reactions on both sides; remove one.
+    c = c1
+    c.pieces[recvIdx[3]].reaction = "❤️"
+    c.pieces[sentIdx[1]].reaction = "😂"
+    let rReact = render(c, T1, imgs1, "reactions_added")
+    c.pieces[recvIdx[3]].reaction = nil
+    let rNoReact = render(c, T1, imgs1, "reaction_removed")
+    check(meanDiff(rNoReact.image, rReact.image, y0: 2300, y1: 2600) > 0.5, "reactions: removing one changes the screen")
+
+    // 8. Status bar, profile photo, username.
+    var edits = c1
+    var sb = StatusBar.detect(s1)
     sb.battery = 49
-    if let out = run(s1, "status_battery_49", [{ _ in .statusBar(sb) }]) {
-        check(meanDiff(out, s1, x0: 0, y0: 0, x1: 1320, y1: 70) < 0.01, "status: no band over the top rows")
-        check(meanDiff(out, s1, x0: 0, y0: 60, x1: 1000, y1: 140) < 0.01, "status: time, bell, signal, Wi-Fi untouched")
-        check(meanDiff(out, s1, x0: 1191, y0: 80, x1: 1202, y1: 112) < 0.01, "status: battery nub untouched")
-        let a = digitMetrics(s1), b = digitMetrics(out)
-        check(abs(a.height - b.height) <= 1 && abs(a.stroke - b.stroke) <= 1, "status: digits same size/weight (orig \(a), new \(b))")
-    }
-    sb.time = "10:08"; sb.battery = 15; sb.signal = 2; sb.wifi = false; sb.silent = false
-    if let out = run(s1, "status_all_changed", [{ _ in .statusBar(sb) }]) {
-        check(meanDiff(out, s1, x0: 0, y0: 0, x1: 1320, y1: 60) < 0.01 && meanDiff(out, s1, x0: 0, y0: 135, x1: 1320, y1: 400) < 0.01,
-              "status: only glyph boxes change, no band")
-    }
-
-    // 8. Profile photo and username everywhere.
+    edits.statusBar = sb
+    let rSB = render(edits, T1, imgs1, "status_battery_49")
+    check(meanDiff(rSB.image, r0.image, y0: 0, y1: 70) < 0.01, "status: top rows untouched")
     var photo = Bitmap(width: 64, height: 64)
     for y in 0..<64 { for x in 0..<64 { photo.set(x, y, RGB(230, 120, Double(x * 3))) } }
-    if let out = run(s1, "profile_photo", [{ _ in .profilePhoto(photo.pngData()!) }]) {
-        check(out.rgb(275, 269).maxDiff(RGB(230, 120, 96)) < 40, "profile: nav avatar replaced")
-        check(out.rgb(660, 515).maxDiff(RGB(230, 120, 96)) < 40, "profile: big avatar replaced")
-        let top = out.rgb(660, 392)
-        check(top.r > top.g + 40, "profile: big avatar replaced up into the header fade (\(top))")
-        check(out.rgb(90, 1157).maxDiff(RGB(230, 120, 96)) < 60, "profile: chat avatar replaced")
-    }
-    _ = run(s1, "profile_rename", [{ _ in .username("Jordan Lee") }])
-
-    // 4-5. Fill top: content scrolled so the profile photo sits under the header, then a delete brings it back down.
-    // "Earlier" shot: the chat top with the photo fully below the header. "Current" shot: photo under the header.
-    var earlierE = Engine(image: s1)
-    earlierE.scroll(by: 150)
-    let earlier = earlierE.image
-    let EA = Layout.detect(earlier).profileAvatar
-    var scrolled = Engine(image: s1)
-    scrolled.scroll(by: -120)
-    save(earlier, "filltop_input_earlier.png")
-    save(scrolled.image, "filltop_input_current.png")
-    var e = Engine(image: scrolled.image, fillTop: earlier)
-    let SL = e.layout
-    if let target = SL.blocks.filter({ $0.kind == .received }).dropFirst().first {
-        try? e.apply(.delete(top: target.top))
-        save(e.image, "filltop_delete.png")
-        let NL = e.layout
-        if let a = NL.profileAvatar {
-            check(a.h >= 272 && a.h <= 280 && a.y0 >= NL.zoneEnd, "fill top: full profile photo back below the header (\(a))")
-            var streak = 0.0
-            for y in NL.zoneEnd..<a.y0 { for x in stride(from: 0, to: 1290, by: 3) { streak = max(streak, e.image.rgb(x, y).maxDiff(NL.bg)) } }
-            check(streak < 8, "fill top: no streaks between header and photo (max \(streak))")
-            let ea = EA ?? a
-            let dy = a.y0 - ea.y0
-            var d = 0.0, n = 0.0
-            for y in ea.y0..<ea.y1 { for x in stride(from: ea.x0, to: ea.x1, by: 3) { d += e.image.rgb(x, y + dy).maxDiff(earlier.rgb(x, y)); n += 1 } }
-            check(d / n < 3, "fill top: photo pixels match the earlier screenshot (mean diff \(d / n))")
-        } else { check(false, "fill top: profile photo not found after delete") }
-        // 4. Header shows no ghost of the photo once it has moved down out from under it.
-        check(meanDiff(e.image, s1, x0: 400, y0: 150, x1: 920, y1: 340) < 3, "fill top: no ghost photo inside the header")
-    }
+    edits.profilePhoto = "pfp"
+    edits.username = "Jordan Lee"
+    let rP = render(edits, T1, ["original": s1, "pfp": photo], "profile_edits")
+    check(rP.image.rgb(275, 269).maxDiff(RGB(230, 120, 96)) < 40, "profile: nav avatar replaced")
+    check(rP.image.rgb(90, 1157).maxDiff(RGB(230, 120, 96)) < 60, "profile: chat avatar replaced")
 }
 
-// 6. Scroll indicator is painted out before any edit.
-if let b5 = Bitmap(url: inDir.appendingPathComponent("bugs/bug 5.png")) {
-    let clean = Engine(image: b5).image
+// 7. Every message type, from scratch on the template.
+var imgs: [String: Bitmap] = ["original": s1]
+for n in ["1 tall 9x16", "2 portrait 3x4", "3 square 1x1", "4 landscape 4x3", "5 wide 16x9", "6 panorama 3x1"] { imgs[n] = load("photo tests/" + n + ".png") }
+var blank = Importer.blankChat(from: s1)
+blank.pieces.removeAll { $0.content != .profileIntro }
+let base = blank.now.addingTimeInterval(-3 * 3600)
+func msg(_ content: Content, _ minutes: Double) -> Piece { Piece(content, time: base.addingTimeInterval(minutes * 60)) }
+var conv = blank
+conv.pieces += [
+    msg(.text(.received, "yo did you see this"), 0),
+    msg(.photo(.received, "4 landscape 4x3"), 1),
+    msg(.text(.sent, "LMAO no way"), 2),
+    msg(.voice(.sent, seconds: 3, seed: 7, played: false, transcript: nil), 3),
+    msg(.voice(.received, seconds: 15, seed: 11, played: true, transcript: "Can you call me later"), 80),
+    msg(.viewOnce(.received, opened: false), 81),
+    msg(.viewOnce(.sent, opened: false), 82),
+]
+let rConv = render(conv, T1, imgs, "scratch_conversation")
+check(rConv.placed.filter { $0.piece == nil }.count == 2, "scratch: 2 timestamps (first message, then after 78 min)")
+var photos = blank
+photos.pieces += ["2 portrait 3x4", "1 tall 9x16", "3 square 1x1", "6 panorama 3x1"].enumerated().map { msg(.photo(.sent, $0.element), Double($0.offset)) }
+let rPh = render(photos, T1, imgs, "scratch_photos")
+let sizes = rPh.placed.filter { $0.piece != nil && $0.title.contains("photo") }.map { [$0.box.w, $0.box.h] }
+check(sizes == [[492, 656], [492, 765], [968, 968], [968, 467]], "photos: 3:4 492x656, 9:16 capped 492x765, square 968, panorama 968x467 (\(sizes))")
+var stacks = blank
+stacks.pieces += [msg(.stack(.received, ["2 portrait 3x4", "4 landscape 4x3", "1 tall 9x16"]), 0), msg(.stack(.sent, ["3 square 1x1", "5 wide 16x9"]), 1)]
+_ = render(stacks, T1, imgs, "scratch_stacks")
+var voices = blank
+voices.pieces += [1, 3, 15].map { msg(.voice(.received, seconds: $0, seed: UInt64($0), played: false, transcript: nil), 0) }
+let rV = render(voices, T1, imgs, "scratch_voices")
+let vw = rV.placed.filter { $0.title.contains("voice") }.map { $0.box.w }
+check(vw == [464, 698, 950], "voice widths by duration 464/698/950 (\(vw))")
+
+// 9. Fill top: the profile intro scrolled under the header comes back whole from the earlier shot.
+var scrolled = c1
+scrolled.bottomGap += 250
+let current = render(scrolled, T1, imgs1, "filltop_input_current").image
+var ftChat = Importer.chat(from: current, fillTop: s1)
+check(ftChat.pieces.first?.sprite?.image == "filltop", "fill top: intro taken from the earlier screenshot")
+ftChat.pieces.removeAll { $0.content.side == .received }
+let TC = Template(current)
+let rFT = render(ftChat, TC, ["original": current, "filltop": s1], "filltop_delete")
+if let intro = rFT.placed.first(where: { $0.title == "Profile" }) {
+    check(intro.box.y0 >= TC.L.zoneEnd, "fill top: intro fully below the header after deletes (\(intro.box.y0))")
+    var streak = 0.0
+    for y in TC.L.zoneEnd..<max(TC.L.zoneEnd, intro.box.y0) { for x in stride(from: 0, to: 1290, by: 3) { streak = max(streak, rFT.image.rgb(x, y).maxDiff(TC.L.bg)) } }
+    check(streak < 8, "fill top: no streaks between header and intro (\(streak))")
+}
+
+// 10. Scroll indicator.
+if let b5 = load("bugs/bug 5.png") {
+    let clean = Template.removingScrollIndicator(b5)
     var left = 0.0
     for y in stride(from: 500, to: 2500, by: 10) { for x in 1300..<1314 { left = max(left, clean.rgb(x, y).maxDiff(clean.rgb(2, y))) } }
-    check(left < 6, "scroll indicator removed (max residue \(left))")
+    check(left < 6, "scroll indicator removed (\(left))")
 }
 
-if let s2 = load("Instagram DM edited 2.png") {
-    // Insert a New messages divider above "idk u were in my recommended".
-    if let out = run(s2, "insert_new_messages", [{ L in received(L).dropFirst(2).first.map { .newMessages(aboveTop: $0.top) } }]) {
-        check(Layout.detect(out).blocks.contains { $0.isNewMessages }, "insert_new_messages: divider detected")
-    }
-    _ = run(s2, "delete_whats_up", [{ L in sent(L).first.map { .delete(top: $0.top) } }])
+// Sample 2 round trip.
+let T2 = Template(s2)
+let c2 = Importer.chat(from: s2)
+dump(c2, "sample 2")
+let r2 = render(c2, T2, ["original": s2], "roundtrip_sample2")
+check(meanDiff(r2.image, s2, y0: T2.L.zoneEnd, y1: T2.L.footerTop) < 0.5, "round trip sample 2: chat area matches")
+
+// The real Wingstop screenshot, when present locally.
+if let w = load("reactions and timestamps.png") {
+    var cw = Importer.chat(from: w)
+    if let i = cw.pieces.firstIndex(where: { $0.content.side == .sent && $0.reaction != nil }) { cw.pieces.remove(at: i) }
+    _ = render(cw, Template(w), ["original": w], "wingstop_deleted")
 }
 
 print(failures == 0 ? "all checks passed" : "\(failures) check(s) failed")

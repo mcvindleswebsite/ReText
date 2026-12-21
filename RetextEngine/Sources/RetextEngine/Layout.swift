@@ -3,7 +3,7 @@ import Foundation
 public enum BlockKind: String, Codable, Sendable { case sent, received, label, profile, header, other }
 
 /// Pixel rect [x0, x1) x [y0, y1).
-public struct Box: Hashable, Sendable {
+public struct Box: Hashable, Sendable, Codable {
     public var x0: Int, y0: Int, x1: Int, y1: Int
     public var w: Int { x1 - x0 }
     public var h: Int { y1 - y0 }
