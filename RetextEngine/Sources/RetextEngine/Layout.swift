@@ -19,6 +19,7 @@ public struct Block: Hashable, Identifiable, Sendable {
     public var fill: RGB                      // bubble fill at the bubble's mid row
     public var isTimestamp = false
     public var isNewMessages = false
+    public var clippedFrom: Int?               // true top when the header cut this block off
     public var hasReaction: Bool { bubbleBottom < bottom }
     public var isBubble: Bool { kind == .sent || kind == .received }
 }
@@ -108,7 +109,7 @@ public struct Layout: Sendable {
         // Only content between the header bottom and the footer top; runs reaching under the header are clipped.
         var blocks = runs.filter { $0.bottom > headerEnd && $0.top < footerTop }.map { b -> Block in
             guard b.top < headerEnd else { return b }
-            var o = b; o.top = headerEnd; o.kind = .other; o.bubbleBottom = o.bottom; return o
+            var o = b; o.clippedFrom = b.top; o.top = headerEnd; o.kind = .other; o.bubbleBottom = o.bottom; return o
         }
         // Profile photo + name + "View profile" before the first timestamp or bubble form one Profile layer.
         var avatar: Box?, name: Box?

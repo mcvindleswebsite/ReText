@@ -45,8 +45,10 @@ public enum Importer {
             for (bi, b) in src.blocks.enumerated() {
                 let top = b.top + src.dy, bottom = b.bottom + src.dy          // in this screenshot's rows
                 let gapAbove = lastBottom.map { top - $0 }
-                let fullBox = Box(x0: 0, y0: b.top - 2, x1: Int(Double(src.img.width) * 0.98), y1: b.bottom + 2)
-                let inFade = b.top < src.L.zoneEnd
+                // a block cut by the header still has unblurred (only faded) rows down from the nav bottom
+                let spriteTop = max(src.L.navBottom, b.clippedFrom ?? b.top)
+                let fullBox = Box(x0: 0, y0: spriteTop - 2, x1: Int(Double(src.img.width) * 0.98), y1: b.bottom + 2)
+                let inFade = spriteTop < src.L.zoneEnd
 
                 if b.kind == .label && (b.isTimestamp) {
                     let ref = SpriteRef(image: src.key, box: fullBox, margin: 2)
