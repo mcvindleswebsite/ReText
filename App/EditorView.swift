@@ -7,7 +7,7 @@ import RetextEngine
 final class EditorModel: ObservableObject {
     let project: Project
     @Published var image: UIImage?
-    @Published var layout: Layout?
+    @Published var layout: RetextEngine.Layout?
     @Published var crops: [Int: UIImage] = [:]
     @Published var selected: Block?
     @Published var edits: [Edit]
