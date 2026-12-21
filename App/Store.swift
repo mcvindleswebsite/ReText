@@ -97,7 +97,7 @@ final class Store: ObservableObject {
         let k = min(1, maxSide / max(ui.size.width * ui.scale, ui.size.height * ui.scale))
         let size = CGSize(width: ui.size.width * ui.scale * k, height: ui.size.height * ui.scale * k)
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
-        guard let png = UIGraphicsImageRenderer(size: size, format: fmt).image({ _ in ui.draw(in: CGRect(origin: .zero, size: size)) }).pngData() else { return nil }
+        guard let png = UIGraphicsImageRenderer(size: size, format: fmt).image(actions: { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }).pngData() else { return nil }
         let key = "media/" + UUID().uuidString
         try? FileManager.default.createDirectory(at: p.mediaDir, withIntermediateDirectories: true)
         try? png.write(to: p.dir.appendingPathComponent(key + ".png"))
