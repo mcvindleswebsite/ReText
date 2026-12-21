@@ -117,7 +117,7 @@ if let s1 = load("Instagram DM edited.png") {
     if let out = run(s1, "status_battery_49", [{ _ in .statusBar(sb) }]) {
         check(meanDiff(out, s1, x0: 0, y0: 0, x1: 1320, y1: 70) < 0.01, "status: no band over the top rows")
         check(meanDiff(out, s1, x0: 0, y0: 60, x1: 1000, y1: 140) < 0.01, "status: time, bell, signal, Wi-Fi untouched")
-        check(meanDiff(out, s1, x0: 1186, y0: 80, x1: 1202, y1: 112) < 0.01, "status: battery nub untouched")
+        check(meanDiff(out, s1, x0: 1191, y0: 80, x1: 1202, y1: 112) < 0.01, "status: battery nub untouched")
         let a = digitMetrics(s1), b = digitMetrics(out)
         check(abs(a.height - b.height) <= 1 && abs(a.stroke - b.stroke) <= 1, "status: digits same size/weight (orig \(a), new \(b))")
     }

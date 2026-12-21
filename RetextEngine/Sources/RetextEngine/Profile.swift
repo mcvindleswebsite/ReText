@@ -20,8 +20,9 @@ extension Engine {
                     x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
                 }
             }
+            guard x1 >= x0 else { continue }
             let w = x1 - x0 + 1, h = y1 - y0 + 1
-            guard x1 >= x0, abs(w - h) <= L.px(4), Double(w) >= 60 * L.s else { continue }
+            guard abs(w - h) <= L.px(4), Double(w) >= 60 * L.s else { continue }
             out.append((CGPoint(x: Double(x0 + x1 + 1) / 2, y: Double(y0 + y1 + 1) / 2), Double(w) / 2))
         }
         return out

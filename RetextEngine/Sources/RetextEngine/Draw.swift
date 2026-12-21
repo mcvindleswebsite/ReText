@@ -165,21 +165,29 @@ func measureInk(_ img: Bitmap, _ r: Box, _ isInk: (RGB) -> Bool) -> Ink? {
 
 /// SF Pro at the cap height of `target`, in the weight whose rendered strokes match it best.
 func matchFont(_ text: String, _ target: Ink, weights: [CGFloat] = [0.23, 0.3, 0.4, 0.56, 0.62]) -> CTFont {
-    var best: (CTFont, Double)?
+    func rendered(_ font: CTFont) -> Ink? {
+        let size = CTFontGetSize(font)
+        let line = ctLine(text.isEmpty ? "8" : text, font, .white)
+        let tw = max(8, Int(lineWidth(line).rounded(.up)) + 8), th = Int(size * 2)
+        var scratch = Bitmap(width: tw, height: th, data: [UInt8](repeating: 0, count: tw * th * 4))
+        scratch.withContext { ctx in ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: tw, height: th)) }
+        scratch.draw(line, x: 4, baseline: Double(size) * 1.4)
+        return measureInk(scratch, Box(x0: 0, y0: 0, x1: tw, y1: th), { $0.g > 128 })
+    }
+    var best: (CGFloat, CGFloat, Double)?   // weight, size, stroke error
     for w in weights {
         let unit = sfFont(100, weight: w)
         let size = CGFloat(Double(target.capHeight) / Double(CTFontGetCapHeight(unit)) * 100)
-        let font = sfFont(size, weight: w)
-        let line = ctLine(text.isEmpty ? "8" : text, font, .white)
-        let tw = Int(lineWidth(line).rounded(.up)) + 8
-        var scratch = Bitmap(width: max(8, tw), height: Int(size * 2), data: [UInt8](repeating: 0, count: max(8, tw) * Int(size * 2) * 4))
-        scratch.withContext { ctx in ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: tw, height: Int(size * 2))) }
-        scratch.draw(line, x: 4, baseline: Double(size) * 1.4)
-        guard let ink = measureInk(scratch, Box(x0: 0, y0: 0, x1: scratch.width, y1: scratch.height), { $0.g > 128 }) else { continue }
+        guard let ink = rendered(sfFont(size, weight: w)) else { continue }
         let d = abs(ink.stroke - target.stroke)
-        if best == nil || d < best!.1 { best = (font, d) }
+        if best == nil || d < best!.2 { best = (w, size, d) }
     }
-    return best?.0 ?? sfFont(CGFloat(target.capHeight) / 0.7, weight: 0.4)
+    guard let (w, size, _) = best else { return sfFont(CGFloat(target.capHeight) / 0.7, weight: 0.4) }
+    // Calibrate the size on rendered ink so the new glyphs stand exactly as tall as the old ones.
+    if let ink = rendered(sfFont(size, weight: w)), ink.capHeight > 0 {
+        return sfFont(size * CGFloat(target.capHeight) / CGFloat(ink.capHeight), weight: w)
+    }
+    return sfFont(size, weight: w)
 }
 
 extension Bitmap {
