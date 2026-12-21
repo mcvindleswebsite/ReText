@@ -1,3 +1,4 @@
+import PhotosUI
 import Photos
 import SwiftUI
 
@@ -95,7 +96,7 @@ struct HomeView: View {
         let data: Data? = await withCheckedContinuation { c in
             PHImageManager.default().requestImageDataAndOrientation(for: asset, options: opts) { d, _, _, _ in c.resume(returning: d) }
         }
-        if let data, let p = store.create(from: data) { open = OpenRequest(project: p, tool: nil) }
+        if let data, let p = await store.create(screenshot: data) { open = OpenRequest(project: p, tool: nil) }
     }
 }
 
@@ -112,7 +113,7 @@ struct ProjectThumb: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line))
                 .overlay(alignment: .topLeading) {
-                    if project.editCount > 0 {
+                    if project.messageCount > 0 {
                         SelectionBracket(arm: 6).stroke(Theme.accent, lineWidth: 1.5)
                             .frame(width: 16, height: 16).padding(8)
                     }
@@ -170,7 +171,7 @@ struct FilesView: View {
                             ProjectThumb(project: p).frame(width: 56)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(p.updated, format: .dateTime.month().day().hour().minute()).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
-                                Text("\(p.editCount) edit\(p.editCount == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.muted).monospacedDigit()
+                                Text("\(p.messageCount) message\(p.messageCount == 1 ? "" : "s")").font(.caption).foregroundStyle(Theme.muted).monospacedDigit()
                             }
                         }
                     }
@@ -182,6 +183,55 @@ struct FilesView: View {
             .background(Theme.bg)
             .navigationTitle("Files")
             .overlay { if store.projects.isEmpty { ContentUnavailableView("No edits yet", systemImage: "folder", description: Text("Tap + to open a screenshot")) } }
+        }
+    }
+}
+
+/// Build a conversation from scratch on a template: the header, blur, profile intro and footer are
+/// already there; you add the messages.
+struct NewChatView: View {
+    @EnvironmentObject var store: Store
+    @Binding var open: OpenRequest?
+    @State private var item: PhotosPickerItem?
+    @State private var showPicker = false
+    @State private var working = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Start a conversation").font(.title2.weight(.medium)).foregroundStyle(Theme.text)
+                Text("Pick the screen it happens on. The status bar, header, profile and message bar come from it; you add the messages.")
+                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                Button {
+                    working = true
+                    Task { if let p = await store.createBlankDefault() { open = OpenRequest(project: p, tool: nil) }; working = false }
+                } label: { Label("Default template", systemImage: "rectangle.portrait") }
+                .buttonStyle(PrimaryButtonStyle())
+                Button { showPicker = true } label: {
+                    Label("Use one of my screenshots", systemImage: "photo.on.rectangle")
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line))
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+            .padding(16)
+            .background(Theme.bg)
+            .navigationTitle("New")
+            .overlay { if working { ImportingOverlay() } }
+        }
+        .photosPicker(isPresented: $showPicker, selection: $item, matching: .screenshots)
+        .onChange(of: item) { _, it in
+            guard let it else { return }
+            working = true
+            Task {
+                if let d = try? await it.loadTransferable(type: Data.self), let p = await store.create(screenshot: d, blank: true) {
+                    open = OpenRequest(project: p, tool: nil)
+                }
+                item = nil; working = false
+            }
         }
     }
 }

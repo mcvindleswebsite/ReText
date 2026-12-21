@@ -23,7 +23,8 @@ public enum Importer {
                 // a current block that starts inside the header fade is taken whole from the earlier shot
                 while firstOwn < L.blocks.endIndex && L.blocks[firstOwn].top < L.zoneEnd { firstOwn += 1 }
                 let limit = firstOwn < L.blocks.endIndex ? L.blocks[firstOwn].top : L.footerTop
-                let fromFT = fl.blocks.filter { $0.top >= fl.zoneEnd && $0.bottom - o <= limit }
+                // blocks clipped only by the earlier shot's fade (not its blur) are usable: the fade is undone
+                let fromFT = fl.blocks.filter { $0.top >= fl.headerEnd && $0.bottom - o <= limit }
                 if !fromFT.isEmpty { sources.append(("filltop", ft, fl, fromFT, -o)) }
             } else { firstOwn = L.blocks.startIndex }
         }
@@ -43,6 +44,7 @@ public enum Importer {
                 let top = b.top + src.dy, bottom = b.bottom + src.dy          // in this screenshot's rows
                 let gapAbove = lastBottom.map { top - $0 }
                 let fullBox = Box(x0: 0, y0: b.top - 2, x1: Int(Double(src.img.width) * 0.98), y1: b.bottom + 2)
+                let inFade = b.top < src.L.zoneEnd
 
                 if b.kind == .label && (b.isTimestamp) {
                     let ref = SpriteRef(image: src.key, box: fullBox, margin: 2)
@@ -89,7 +91,7 @@ public enum Importer {
                     p.orig = o
                 case .profile:
                     p = Piece(.profileIntro)
-                    p.sprite = SpriteRef(image: src.key, box: fullBox, margin: 2)
+                    p.sprite = SpriteRef(image: src.key, box: fullBox, margin: 2, unfade: inFade)
                     if let a = src.L.profileAvatar { chat.introAvatar = Box(x0: a.x0, y0: a.y0 - fullBox.y0, x1: a.x1, y1: a.y1 - fullBox.y0) }
                     if let n = src.L.profileName { chat.introName = Box(x0: n.x0, y0: n.y0 - fullBox.y0, x1: n.x1, y1: n.y1 - fullBox.y0) }
                     p.orig = Orig(gap: 0)
@@ -99,7 +101,7 @@ public enum Importer {
                     p.orig = Orig(gap: 0)
                 default:
                     p = Piece(.other)
-                    p.sprite = SpriteRef(image: src.key, box: fullBox, margin: 2)
+                    p.sprite = SpriteRef(image: src.key, box: fullBox, margin: 2, unfade: inFade)
                     p.orig = Orig(gap: 0)
                 }
 

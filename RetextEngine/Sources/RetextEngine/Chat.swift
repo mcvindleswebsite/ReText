@@ -12,6 +12,7 @@ public struct SpriteRef: Codable, Hashable, Sendable {
     public var circle = false            // round mask (reaction pills)
     public var clearPill = false         // repaint the reaction pill out of a bubble's bottom-left
     public var margin = 0                // background rows/cols kept around the visible thing
+    public var unfade = false            // rows inside the header fade: divide the measured fade back out
 }
 
 public enum Content: Codable, Hashable, Sendable {

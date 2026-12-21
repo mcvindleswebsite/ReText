@@ -107,6 +107,17 @@ private final class Painter {
                 }
             }
         }
+        if r.unfade {
+            // the header showed w * content here (no blur below the nav): recover the content
+            let bd = max(L.bg.dot(L.bg), 1)
+            for row in 0..<sp.h {
+                let sy = r.box.y0 + row
+                guard sy >= 0, sy < src.height else { continue }
+                let w = min(1, src.rgb(2, sy).dot(L.bg) / bd)
+                guard w < 0.995, w > 0.3 else { continue }
+                for x in 0..<sp.w { sp.set(x, row, sp.pixel(x, row) * (1 / w)) }
+            }
+        }
         if r.stripped { sp.separate(strip, bg: L.bg, sourceY: r.sourceY ?? r.box.y0) }
         if r.circle { sp.maskCircle() }
         cache[r] = sp

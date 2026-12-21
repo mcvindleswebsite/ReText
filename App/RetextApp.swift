@@ -116,34 +116,53 @@ struct RootView: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var pendingTool: Tool?
     @State private var showPicker = false
+    @State private var importing = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             TabView(selection: $tab) {
                 HomeView(open: $open, pick: { tool in pendingTool = tool; showPicker = true })
                     .tabItem { Label("Home", systemImage: "house.fill") }.tag(0)
+                NewChatView(open: $open)
+                    .tabItem { Label("New", systemImage: "square.and.pencil") }.tag(1)
                 FilesView(open: $open)
-                    .tabItem { Label("Files", systemImage: "folder.fill") }.tag(1)
+                    .tabItem { Label("Files", systemImage: "folder.fill") }.tag(2)
             }
-            Button { pendingTool = nil; showPicker = true } label: {
-                Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.bg)
-                    .frame(width: 56, height: 56)
-                    .background(Theme.text, in: Circle())
-                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+            if tab != 1 {
+                Button { pendingTool = nil; showPicker = true } label: {
+                    Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.bg)
+                        .frame(width: 56, height: 56)
+                        .background(Theme.text, in: Circle())
+                        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                }
+                .accessibilityLabel("New edit")
+                .padding(.trailing, 16).padding(.bottom, 64)
             }
-            .accessibilityLabel("New edit")
-            .padding(.trailing, 16).padding(.bottom, 64)
         }
+        .overlay { if importing { ImportingOverlay() } }
         .photosPicker(isPresented: $showPicker, selection: $pickerItem, matching: .screenshots)
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
+            importing = true
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let p = store.create(from: data) {
+                if let data = try? await item.loadTransferable(type: Data.self), let p = await store.create(screenshot: data) {
                     open = OpenRequest(project: p, tool: pendingTool)
                 }
                 pickerItem = nil
+                importing = false
             }
         }
         .fullScreenCover(item: $open) { req in EditorView(project: req.project, tool: req.tool, store: store) }
+    }
+}
+
+struct ImportingOverlay: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView().controlSize(.large)
+            Text("Reading the screenshot").font(.subheadline).foregroundStyle(Theme.secondary)
+        }
+        .padding(24)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
