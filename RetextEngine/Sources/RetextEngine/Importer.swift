@@ -20,13 +20,15 @@ public enum Importer {
             let ft = Template.removingScrollIndicator(ft0)
             let fl = Layout.detect(ft)
             if let o = align(img, L, ft, fl) {
-                // a current block that starts inside the header fade is taken whole from the earlier shot
-                while firstOwn < L.blocks.endIndex && L.blocks[firstOwn].top < L.zoneEnd { firstOwn += 1 }
-                let limit = firstOwn < L.blocks.endIndex ? L.blocks[firstOwn].top : L.footerTop
-                // blocks clipped only by the earlier shot's fade (not its blur) are usable: the fade is undone
-                let fromFT = fl.blocks.filter { $0.top >= fl.headerEnd && $0.bottom - o <= limit }
-                if !fromFT.isEmpty { sources.append(("filltop", ft, fl, fromFT, -o)) }
-            } else { firstOwn = L.blocks.startIndex }
+                // earlier-shot blocks that start above this shot's first fully visible block replace
+                // whatever of them this shot shows (clipped, faded or split by the header)
+                let firstVisible = L.blocks.first { $0.top >= L.zoneEnd }?.top ?? L.footerTop
+                let fromFT = fl.blocks.filter { $0.top >= fl.headerEnd && $0.top - o < firstVisible }
+                if let coverEnd = fromFT.map({ $0.bottom - o }).max() {
+                    sources.append(("filltop", ft, fl, fromFT, -o))
+                    firstOwn = L.blocks.firstIndex { $0.top >= max(L.zoneEnd, coverEnd) } ?? L.blocks.endIndex
+                }
+            }
         }
         sources.append(("original", img, L, Array(L.blocks[firstOwn...]), 0))
 
