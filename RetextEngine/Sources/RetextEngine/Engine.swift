@@ -8,12 +8,18 @@ public enum Edit: Codable, Hashable, Sendable {
     case newMessages(aboveTop: Int)
     case reaction(top: Int, emoji: String?)
     case statusBar(StatusBar)
+    /// New profile photo (PNG/JPEG data) for the nav avatar, the big profile avatar and their chat avatars.
+    case profilePhoto(Data)
+    /// New username for the nav title and the big profile name.
+    case username(String)
 }
 
 public enum EngineError: Error, LocalizedError {
-    case noBlock, notABubble, notReceived
+    case noBlock, notABubble, notReceived, badImage
     public var errorDescription: String? {
         switch self {
+        case .badImage: return "Couldn't read that photo."
+
         case .noBlock: return "That block is gone. Pick it again."
         case .notABubble: return "Pick a message bubble."
         case .notReceived: return "Reactions go on the other person's messages."
@@ -60,12 +66,40 @@ struct Gradient {
 }
 
 public struct Engine: Sendable {
-    public private(set) var image: Bitmap
+    public internal(set) var image: Bitmap
     public let fillTop: Bitmap?
 
     public init(image: Bitmap, fillTop: Bitmap? = nil) {
-        self.image = image
-        self.fillTop = fillTop
+        self.image = Self.removingScrollIndicator(image)
+        self.fillTop = fillTop.map(Self.removingScrollIndicator)
+    }
+
+    /// The thin gray scroll indicator at ~98.6% width would split when content moves: paint it out first.
+    static func removingScrollIndicator(_ src: Bitmap) -> Bitmap {
+        var img = src
+        let W = img.width, H = img.height
+        let x0 = Int(Double(W) * 0.984), x1 = min(W, Int(Double(W) * 0.996) + 1)
+        for x in x0..<x1 {
+            var y = 0
+            while y < H {
+                func isLine(_ y: Int) -> Bool {
+                    let c = img.rgb(x, y), b = img.rgb(2, y)
+                    return c.maxDiff(b) > 6 && abs(c.r - c.g) < 16 && abs(c.g - c.b) < 16
+                }
+                guard isLine(y) else { y += 1; continue }
+                var e = y
+                while e < H && isLine(e) { e += 1 }
+                if e - y >= H / 25 { for yy in y..<e { img.set(x, yy, img.rgb(2, yy)) } }
+                y = e
+            }
+        }
+        return img
+    }
+
+    /// Scrolls the chat content by `delta` rows under the fixed header and footer (test helper).
+    public mutating func scroll(by delta: Int) {
+        let L = layout
+        shift(L.footerTop, by: delta, clear: delta < 0 ? rng(L.footerTop + delta, L.footerTop) : nil, L)
     }
 
     public var layout: Layout { Layout.detect(image) }
@@ -85,6 +119,8 @@ public struct Engine: Sendable {
         case .newMessages(let top): try insertNewMessages(above: top, L)
         case .reaction(let top, let emoji): try setReaction(top, emoji, L)
         case .statusBar(let sb): sb.draw(into: &image, L)
+        case .profilePhoto(let data): try setProfilePhoto(data, L)
+        case .username(let name): rename(name, L)
         }
     }
 
@@ -98,9 +134,10 @@ public struct Engine: Sendable {
         let old = image
         let grad = Gradient(old, L)
         let nav = L.navBottom
-        let zoneEnd = max(L.headerEnd, nav + L.px(80))
+        let zoneEnd = L.zoneEnd
 
-        // Content behind the header is unknown above the nav bar: use the earlier screenshot or background.
+        // What is (or was) under the header comes from the earlier screenshot, taken only from rows below
+        // ITS header fade so no blur or fade is copied. Without one: un-fade the fade zone, background above.
         var ftOffset: Int?
         var ftLayout: Layout?
         if let ft = fillTop {
@@ -110,14 +147,14 @@ public struct Engine: Sendable {
         }
         func contentRow(_ v: Int, into dst: inout Bitmap, at dy: Int) {
             if v >= zoneEnd && v < H { dst.copyRows(from: old, v, count: 1, to: dy); return }
+            if let ft = fillTop, let o = ftOffset, let fl = ftLayout, v + o >= fl.zoneEnd, v + o < fl.footerTop {
+                dst.copyRows(from: ft, v + o, count: 1, to: dy); return
+            }
             if v >= nav && v < zoneEnd {
                 // Under the header fade the screen shows w*content over black: divide the fade back out.
                 let w = max(0.3, L.headerWeight[v])
                 for x in 0..<W { dst.set(x, dy, old.rgb(x, v) * (1 / w)) }
                 return
-            }
-            if let ft = fillTop, let o = ftOffset, let fl = ftLayout, v + o >= fl.headerEnd, v + o < fl.footerTop {
-                dst.copyRows(from: ft, v + o, count: 1, to: dy); return
             }
             dst.fillRow(dy, L.bg)
         }
@@ -189,32 +226,47 @@ public struct Engine: Sendable {
         image = out
     }
 
-    /// Offset o such that row y of `cur` shows the same content as row y+o of `ft`, matched by row signatures.
+    /// Offset o such that row y of `cur` shows the same content as row y+o of `ft`.
+    /// Matched on per-row signatures (8 column bands), then verified pixel by pixel.
     static func align(_ cur: Bitmap, _ cl: Layout, _ ft: Bitmap, _ fl: Layout) -> Int? {
-        func sigs(_ img: Bitmap) -> [RGB] {
-            (0..<img.height).map { y in
-                var s = RGB(0, 0, 0)
-                for x in stride(from: 0, to: img.width * 98 / 100, by: 4) { s = s + img.rgb(x, y) }
-                return s * (1 / Double(img.width * 98 / 400))
+        let bands = 8
+        func sigs(_ img: Bitmap) -> [[Double]] {
+            let xr = img.width * 98 / 100, bw = xr / bands
+            return (0..<img.height).map { y in
+                (0..<bands).map { k in
+                    var s = 0.0
+                    for x in stride(from: k * bw, to: (k + 1) * bw, by: 2) { let c = img.rgb(x, y); s += c.r + c.g + c.b }
+                    return s / Double(bw / 2 * 3)
+                }
             }
         }
         let a = sigs(cur), b = sigs(ft)
-        var best: (Int, Double)?
+        let bgA = (cl.bg.r + cl.bg.g + cl.bg.b) / 3, bgB = (fl.bg.r + fl.bg.g + fl.bg.b) / 3
+        func busy(_ s: [Double], _ bg: Double) -> Bool { s.contains { abs($0 - bg) > 1 } }
+        var best: (o: Int, e: Double, rows: [Int])?
         for o in 1..<ft.height {
-            var err = 0.0, n = 0, busy = 0
-            for y in cl.headerEnd..<cl.footerTop {
+            var err = 0.0, rows: [Int] = [], n = 0
+            for y in cl.zoneEnd..<cl.footerTop {
                 let fy = y + o
-                guard fy >= fl.headerEnd && fy < fl.footerTop else { continue }
-                let d = a[y].maxDiff(b[fy])
-                if a[y].maxDiff(cl.bg) > 1 || b[fy].maxDiff(fl.bg) > 1 { busy += 1; err += d }
+                guard fy >= fl.zoneEnd && fy < fl.footerTop else { continue }
                 n += 1
+                guard busy(a[y], bgA) || busy(b[fy], bgB) else { continue }
+                rows.append(y)
+                err += zip(a[y], b[fy]).map { abs($0 - $1) }.reduce(0, +) / Double(bands)
             }
-            guard n >= 150, busy >= 60 else { continue }
-            let e = err / Double(busy)
-            if best == nil || e < best!.1 { best = (o, e) }
+            guard n >= 150, rows.count >= 60 else { continue }
+            let e = err / Double(rows.count)
+            if best == nil || e < best!.e { best = (o, e, rows) }
         }
-        guard let best, best.1 < 3 else { return nil }
-        return best.0
+        guard let best, best.e < 3 else { return nil }
+        // Verify: the overlapping rows must match pixel for pixel (e.g. "View profile" lands exactly on itself).
+        let sample = stride(from: 0, to: best.rows.count, by: max(1, best.rows.count / 40)).map { best.rows[$0] }
+        let diffs = sample.map { y -> Double in
+            var d = 0.0
+            for x in stride(from: 0, to: cur.width * 98 / 100, by: 3) { d += cur.rgb(x, y).maxDiff(ft.rgb(x, y + best.o)) }
+            return d / Double(cur.width * 98 / 300)
+        }.sorted()
+        return diffs[diffs.count / 2] < 4 ? best.o : nil
     }
 
     // MARK: - Corners

@@ -1,6 +1,13 @@
 import Foundation
 
-public enum BlockKind: String, Codable, Sendable { case sent, received, label, other }
+public enum BlockKind: String, Codable, Sendable { case sent, received, label, profile, header, other }
+
+/// Pixel rect [x0, x1) x [y0, y1).
+public struct Box: Hashable, Sendable {
+    public var x0: Int, y0: Int, x1: Int, y1: Int
+    public var w: Int { x1 - x0 }
+    public var h: Int { y1 - y0 }
+}
 
 /// A horizontal band of chat content between the header and footer.
 public struct Block: Hashable, Identifiable, Sendable {
@@ -23,11 +30,20 @@ public struct Layout: Sendable {
     public let headerEnd: Int
     public let footerTop: Int
     public let blocks: [Block]
+    /// Profile photo and name under the header (the big ones), when the chat top is on screen.
+    public let profileAvatar: Box?
+    public let profileName: Box?
     /// Visibility of content behind the header per row (0 = hidden, 1 = fully visible).
     public let headerWeight: [Double]
 
     public func px(_ v: Double) -> Int { Int((v * s).rounded()) }
     public var navBottom: Int { px(340) }
+    /// End of the header's fade: content below this row is shown as-is.
+    public var zoneEnd: Int { max(headerEnd, navBottom + px(80)) }
+    /// The header as one locked layer.
+    public var header: Block {
+        Block(top: 0, bottom: headerEnd, left: 0, right: width, kind: .header, bubbleBottom: headerEnd, fill: bg)
+    }
 
     public func index(of top: Int) -> Int? { blocks.firstIndex { $0.top == top } }
     public func block(at y: Int) -> Block? { blocks.first { y >= $0.top && y < $0.bottom } }
@@ -89,13 +105,27 @@ public struct Layout: Sendable {
             && !runs[(i + 1)...].contains(where: { $0.isBubble }) {
             footerTop = b.top; break
         }
-        // Anything reaching under the header (nav buttons, profile photo) is not a message.
-        let blocks = runs.filter { $0.bottom > headerEnd && $0.top < footerTop }.map { b -> Block in
+        // Only content between the header bottom and the footer top; runs reaching under the header are clipped.
+        var blocks = runs.filter { $0.bottom > headerEnd && $0.top < footerTop }.map { b -> Block in
             guard b.top < headerEnd else { return b }
-            var o = b; o.kind = .other; o.bubbleBottom = o.bottom; return o
+            var o = b; o.top = headerEnd; o.kind = .other; o.bubbleBottom = o.bottom; return o
+        }
+        // Profile photo + name + "View profile" before the first timestamp or bubble form one Profile layer.
+        var avatar: Box?, name: Box?
+        let lead = blocks.prefix { $0.kind == .other }
+        if let first = lead.first, Double(first.bottom - first.top) >= 0.12 * Double(W) || runs.contains(where: { $0.top < headerEnd && $0.bottom == first.bottom }) {
+            avatar = Box(x0: first.left, y0: runs.first { $0.bottom == first.bottom }?.top ?? first.top, x1: first.right, y1: first.bottom)
+            if lead.count > 1, Double(lead[1].bottom - lead[1].top) < 0.06 * Double(W) {
+                name = Box(x0: lead[1].left, y0: lead[1].top, x1: lead[1].right, y1: lead[1].bottom)
+            }
+            var p = first
+            p.kind = .profile
+            p.bottom = lead.last!.bottom; p.bubbleBottom = p.bottom
+            p.left = lead.map(\.left).min()!; p.right = lead.map(\.right).max()!
+            blocks.replaceSubrange(0..<lead.count, with: [p])
         }
         return Layout(width: W, height: H, s: s, bg: bg, headerEnd: headerEnd, footerTop: footerTop,
-                      blocks: blocks, headerWeight: headerWeight)
+                      blocks: blocks, profileAvatar: avatar, profileName: name, headerWeight: headerWeight)
     }
 
     static func isFill(_ c: RGB, _ kind: BlockKind) -> Bool {
@@ -111,11 +141,22 @@ public struct Layout: Sendable {
         var b = Block(top: top, bottom: bottom, left: left, right: right, kind: .other, bubbleBottom: bottom, fill: bg)
         let h = bottom - top
         if Double(h) < 0.04 * Double(W) {
-            b.kind = .label
+            // A label is a line of several small glyphs: gray and centered (timestamps, New messages)
+            // or right-aligned ("Edited"). Anything else thin is not a label.
             let center = Double(left + right) / 2
             let centered = abs(center - Double(W) / 2) < 0.03 * Double(W)
-            b.isNewMessages = centered && Double(right - left) > 0.8 * Double(W)
-            b.isTimestamp = centered && Double(right - left) < 0.6 * Double(W)
+            var brightest = bg, glyphs = 0, inGlyph = false
+            for x in left..<right {
+                var ink = false
+                for y in top..<bottom { let c = img.rgb(x, y); if c.maxDiff(bg) > 24 { ink = true; if c.r + c.g + c.b > brightest.r + brightest.g + brightest.b { brightest = c } } }
+                if ink && !inGlyph { glyphs += 1 }
+                inGlyph = ink
+            }
+            let gray = abs(brightest.r - brightest.g) < 25 && abs(brightest.g - brightest.b) < 25 && brightest.g > 90 && brightest.g < 230
+            let rightAligned = Double(right) > 0.9 * Double(W) && Double(left) > 0.6 * Double(W)
+            b.isNewMessages = centered && gray && Double(right - left) > 0.8 * Double(W)
+            b.isTimestamp = centered && gray && glyphs >= 3 && Double(right - left) < 0.6 * Double(W)
+            if b.isNewMessages || b.isTimestamp || (rightAligned && glyphs >= 3) { b.kind = .label }
             return b
         }
         // Buttons (View profile, Unblock) are ~96px tall; bubbles are at least 120px.

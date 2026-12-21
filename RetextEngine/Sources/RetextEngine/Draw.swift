@@ -127,3 +127,98 @@ func coverage(_ x: Int, _ y: Int, l: Double, t: Double, r: Double, b: Double, _ 
     corner(l + c.bl, b - c.bl, c.bl, px < l + c.bl, py > b - c.bl)
     return cov
 }
+
+// MARK: - Matching existing text
+
+/// Where text ink sits and how thick its strokes are.
+struct Ink {
+    var box: Box
+    var capTop: Int, baseline: Int
+    var stroke: Double
+    var capHeight: Int { baseline - capTop }
+}
+
+/// Measures ink inside `r`: cap top, baseline (last row holding a quarter of the densest row's ink,
+/// so descenders are ignored) and median horizontal stroke run in the middle of the x-height.
+func measureInk(_ img: Bitmap, _ r: Box, _ isInk: (RGB) -> Bool) -> Ink? {
+    var counts = [Int](repeating: 0, count: max(0, r.h))
+    var x0 = Int.max, x1 = Int.min
+    for y in r.y0..<r.y1 {
+        for x in r.x0..<r.x1 where x >= 0 && x < img.width && y >= 0 && y < img.height && isInk(img.rgb(x, y)) {
+            counts[y - r.y0] += 1; x0 = min(x0, x); x1 = max(x1, x)
+        }
+    }
+    guard let mx = counts.max(), mx > 0, let top = counts.firstIndex(where: { $0 > 0 }) else { return nil }
+    let base = (counts.lastIndex { $0 * 4 >= mx } ?? top) + 1
+    var runs: [Int] = []
+    let h = base - top
+    for y in (r.y0 + top + h * 3 / 10)..<max(r.y0 + top + h * 3 / 10 + 1, r.y0 + top + h * 7 / 10) {
+        var run = 0
+        for x in r.x0...r.x1 {
+            if x < r.x1 && x >= 0 && x < img.width && isInk(img.rgb(x, y)) { run += 1 } else if run > 0 { runs.append(run); run = 0 }
+        }
+    }
+    runs.sort()
+    let stroke = runs.isEmpty ? 1 : Double(runs[runs.count / 2])
+    return Ink(box: Box(x0: x0, y0: r.y0 + top, x1: x1 + 1, y1: r.y0 + base), capTop: r.y0 + top, baseline: r.y0 + base, stroke: stroke)
+}
+
+/// SF Pro at the cap height of `target`, in the weight whose rendered strokes match it best.
+func matchFont(_ text: String, _ target: Ink, weights: [CGFloat] = [0.23, 0.3, 0.4, 0.56, 0.62]) -> CTFont {
+    var best: (CTFont, Double)?
+    for w in weights {
+        let unit = sfFont(100, weight: w)
+        let size = CGFloat(Double(target.capHeight) / Double(CTFontGetCapHeight(unit)) * 100)
+        let font = sfFont(size, weight: w)
+        let line = ctLine(text.isEmpty ? "8" : text, font, .white)
+        let tw = Int(lineWidth(line).rounded(.up)) + 8
+        var scratch = Bitmap(width: max(8, tw), height: Int(size * 2), data: [UInt8](repeating: 0, count: max(8, tw) * Int(size * 2) * 4))
+        scratch.withContext { ctx in ctx.setFillColor(gray: 0, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: tw, height: Int(size * 2))) }
+        scratch.draw(line, x: 4, baseline: Double(size) * 1.4)
+        guard let ink = measureInk(scratch, Box(x0: 0, y0: 0, x1: scratch.width, y1: scratch.height), { $0.g > 128 }) else { continue }
+        let d = abs(ink.stroke - target.stroke)
+        if best == nil || d < best!.1 { best = (font, d) }
+    }
+    return best?.0 ?? sfFont(CGFloat(target.capHeight) / 0.7, weight: 0.4)
+}
+
+extension Bitmap {
+    /// Erases a box by refilling each row from the pixels just left and right of it (no solid bands).
+    mutating func eraseBox(_ b: Box) {
+        let x0 = max(1, b.x0), x1 = min(width - 1, b.x1)
+        guard x1 > x0 else { return }
+        for y in max(0, b.y0)..<min(height, b.y1) {
+            let l = rgb(x0 - 1, y), r = rgb(x1, y)
+            for x in x0..<x1 { set(x, y, l.mix(r, Double(x - x0 + 1) / Double(x1 - x0 + 1))) }
+        }
+    }
+
+    /// Moves a white glyph from `src` by dx: blends white over what is here now by how much brighter
+    /// each source pixel is than the background just left of the glyph, so no box edge comes along.
+    mutating func copyGlyph(from src: Bitmap, _ b: Box, dx: Int) {
+        for y in max(0, b.y0 - 2)..<min(height, b.y1 + 2) {
+            let base = src.rgb(max(0, b.x0 - 4), y)
+            for x in max(0, b.x0 - 2)..<min(src.width, b.x1 + 2) where x + dx >= 0 && x + dx < width {
+                let t = min(1, max(0, (src.rgb(x, y).g - base.g) / max(1, 255 - base.g)))
+                if t > 0 { set(x + dx, y, rgb(x + dx, y).mix(.white, t)) }
+            }
+        }
+    }
+
+    /// Bright segments (min channel > 150) along x inside a row band, split at gaps wider than `gap`.
+    func segments(_ b: Box, gap: Int) -> [Box] {
+        var out: [Box] = []
+        var cur: Box?
+        var lastInk = -1000
+        for x in max(0, b.x0)..<min(width, b.x1) {
+            var y0 = Int.max, y1 = Int.min
+            for y in max(0, b.y0)..<min(height, b.y1) { let c = rgb(x, y); if min(c.r, c.g, c.b) > 150 { y0 = min(y0, y); y1 = max(y1, y) } }
+            guard y0 <= y1 else { continue }
+            if var c = cur, x - lastInk <= gap { c.x1 = x + 1; c.y0 = min(c.y0, y0); c.y1 = max(c.y1, y1 + 1); cur = c }
+            else { if let c = cur { out.append(c) }; cur = Box(x0: x, y0: y0, x1: x + 1, y1: y1 + 1) }
+            lastInk = x
+        }
+        if let c = cur { out.append(c) }
+        return out
+    }
+}

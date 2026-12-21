@@ -76,12 +76,104 @@ if let s1 = load("Instagram DM edited.png") {
         check(received(NL).last.map { !$0.hasReaction } ?? false, "reaction_remove: pill gone")
         check(received(NL).last?.top == received(L).last?.top, "reaction_remove: layout back in place")
     }
-    // Status bar.
-    var sb = StatusBar()
-    sb.time = "10:08"; sb.battery = 15; sb.charging = false; sb.signal = 2; sb.wifi = false; sb.silent = true
-    _ = run(s1, "status_bar_low", [{ _ in .statusBar(sb) }])
-    sb.battery = 64; sb.lowPower = true; sb.charging = true; sb.wifi = true; sb.signal = 4; sb.silent = false
-    _ = run(s1, "status_bar_lowpower_charging", [{ _ in .statusBar(sb) }])
+}
+
+// MARK: - Bug-report regressions
+
+/// Mean per-pixel difference over a rect.
+func meanDiff(_ a: Bitmap, _ b: Bitmap, x0: Int, y0: Int, x1: Int, y1: Int) -> Double {
+    var d = 0.0, n = 0.0
+    for y in y0..<y1 { for x in stride(from: x0, to: x1, by: 2) { d += a.rgb(x, y).maxDiff(b.rgb(x, y)); n += 1 } }
+    return n > 0 ? d / n : 0
+}
+/// Rows [y0, y1) holding dark ink inside the battery body, and the median dark run length.
+func digitMetrics(_ img: Bitmap) -> (height: Int, stroke: Int) {
+    var rows: [Int] = [], runs: [Int] = []
+    for y in 78..<116 {
+        var run = 0, any = false
+        for x in 1112...1182 {
+            let c = img.rgb(x, y)
+            if max(c.r, c.g, c.b) < 90 { run += 1; any = true } else if run > 0 { if y > 88 && y < 104 { runs.append(run) }; run = 0 }
+        }
+        if any { rows.append(y) }
+    }
+    runs.sort()
+    return ((rows.last ?? 0) - (rows.first ?? 0) + 1, runs.isEmpty ? 0 : runs[runs.count / 2])
+}
+
+if let s1 = load("Instagram DM edited.png") {
+    let L = Layout.detect(s1)
+    // 7. Layers: one Profile layer, labels only where there is real label text.
+    check(L.blocks.first?.kind == .profile, "layers: profile photo + name + View profile are one Profile layer")
+    check(L.blocks.filter { $0.kind == .label }.count == 6, "layers: exactly 4 timestamps + Edited + New messages (\(L.blocks.filter { $0.kind == .label }.count))")
+    check(L.blocks.allSatisfy { $0.top >= L.headerEnd }, "layers: nothing detected inside the header")
+
+    // 1-3. Status bar: detection, then a battery-only change keeps everything else.
+    let was = StatusBar.detect(s1)
+    check(was.signal == 4 && was.wifi && was.silent && (85...89).contains(was.battery), "status: detected 4 bars, Wi-Fi, silent, battery \(was.battery)")
+    var sb = was
+    sb.battery = 49
+    if let out = run(s1, "status_battery_49", [{ _ in .statusBar(sb) }]) {
+        check(meanDiff(out, s1, x0: 0, y0: 0, x1: 1320, y1: 70) < 0.01, "status: no band over the top rows")
+        check(meanDiff(out, s1, x0: 0, y0: 60, x1: 1000, y1: 140) < 0.01, "status: time, bell, signal, Wi-Fi untouched")
+        check(meanDiff(out, s1, x0: 1186, y0: 80, x1: 1202, y1: 112) < 0.01, "status: battery nub untouched")
+        let a = digitMetrics(s1), b = digitMetrics(out)
+        check(abs(a.height - b.height) <= 1 && abs(a.stroke - b.stroke) <= 1, "status: digits same size/weight (orig \(a), new \(b))")
+    }
+    sb.time = "10:08"; sb.battery = 15; sb.signal = 2; sb.wifi = false; sb.silent = false
+    if let out = run(s1, "status_all_changed", [{ _ in .statusBar(sb) }]) {
+        check(meanDiff(out, s1, x0: 0, y0: 0, x1: 1320, y1: 60) < 0.01 && meanDiff(out, s1, x0: 0, y0: 135, x1: 1320, y1: 400) < 0.01,
+              "status: only glyph boxes change, no band")
+    }
+
+    // 8. Profile photo and username everywhere.
+    var photo = Bitmap(width: 64, height: 64)
+    for y in 0..<64 { for x in 0..<64 { photo.set(x, y, RGB(230, 120, Double(x * 3))) } }
+    if let out = run(s1, "profile_photo", [{ _ in .profilePhoto(photo.pngData()!) }]) {
+        check(out.rgb(275, 269).maxDiff(RGB(230, 120, 96)) < 40, "profile: nav avatar replaced")
+        check(out.rgb(660, 515).maxDiff(RGB(230, 120, 96)) < 40, "profile: big avatar replaced")
+        check(out.rgb(90, 1157).maxDiff(RGB(230, 120, 96)) < 60, "profile: chat avatar replaced")
+    }
+    _ = run(s1, "profile_rename", [{ _ in .username("Jordan Lee") }])
+
+    // 4-5. Fill top: content scrolled so the profile photo sits under the header, then a delete brings it back down.
+    // "Earlier" shot: the chat top with the photo fully below the header. "Current" shot: photo under the header.
+    var earlierE = Engine(image: s1)
+    earlierE.scroll(by: 150)
+    let earlier = earlierE.image
+    let EA = Layout.detect(earlier).profileAvatar
+    var scrolled = Engine(image: s1)
+    scrolled.scroll(by: -120)
+    save(earlier, "filltop_input_earlier.png")
+    save(scrolled.image, "filltop_input_current.png")
+    var e = Engine(image: scrolled.image, fillTop: earlier)
+    let SL = e.layout
+    if let target = SL.blocks.filter({ $0.kind == .received }).dropFirst().first {
+        try? e.apply(.delete(top: target.top))
+        save(e.image, "filltop_delete.png")
+        let NL = e.layout
+        if let a = NL.profileAvatar {
+            check(a.h >= 272 && a.h <= 280 && a.y0 >= NL.zoneEnd, "fill top: full profile photo back below the header (\(a))")
+            var streak = 0.0
+            for y in NL.zoneEnd..<a.y0 { for x in stride(from: 0, to: 1290, by: 3) { streak = max(streak, e.image.rgb(x, y).maxDiff(NL.bg)) } }
+            check(streak < 8, "fill top: no streaks between header and photo (max \(streak))")
+            let ea = EA ?? a
+            let dy = a.y0 - ea.y0
+            var d = 0.0, n = 0.0
+            for y in ea.y0..<ea.y1 { for x in stride(from: ea.x0, to: ea.x1, by: 3) { d += e.image.rgb(x, y + dy).maxDiff(earlier.rgb(x, y)); n += 1 } }
+            check(d / n < 3, "fill top: photo pixels match the earlier screenshot (mean diff \(d / n))")
+        } else { check(false, "fill top: profile photo not found after delete") }
+        // 4. Header shows no ghost of the photo once it has moved down out from under it.
+        check(meanDiff(e.image, s1, x0: 400, y0: 150, x1: 920, y1: 340) < 3, "fill top: no ghost photo inside the header")
+    }
+}
+
+// 6. Scroll indicator is painted out before any edit.
+if let b5 = Bitmap(url: inDir.appendingPathComponent("bugs/bug 5.png")) {
+    let clean = Engine(image: b5).image
+    var left = 0.0
+    for y in stride(from: 500, to: 2500, by: 10) { for x in 1300..<1314 { left = max(left, clean.rgb(x, y).maxDiff(clean.rgb(2, y))) } }
+    check(left < 6, "scroll indicator removed (max residue \(left))")
 }
 
 if let s2 = load("Instagram DM edited 2.png") {
