@@ -1,0 +1,54 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          cp icon.png App/Assets.xcassets/AppIcon.appiconset/icon.png
+          xcodegen generate
+      - name: Archive (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Retext.xcodeproj -scheme Retext -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Retext.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -n 80
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Retext.xcarchive/Products/Applications/Retext.app Payload/
+          zip -qry Retext.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Retext-ipa
+          path: Retext.ipa
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" Retext.ipa --latest \
+            --title "Retext build ${{ github.run_number }}" --notes "Unsigned IPA from ${{ github.sha }}"
+
+  engine:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run engine on samples
+        run: |
+          cd RetextEngine
+          swift run -c release retext-cli ../samples ../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-output
+          path: out/
